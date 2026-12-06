@@ -1,7 +1,7 @@
 import psycopg
 import pytest
 
-from customs_classifier.db import check_health
+from tariff_classifier.db import check_health
 
 pytestmark = pytest.mark.integration
 

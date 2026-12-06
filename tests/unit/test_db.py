@@ -2,7 +2,7 @@ import time
 
 import pytest
 
-from customs_classifier.db import DatabaseUnhealthyError, check_health
+from tariff_classifier.db import DatabaseUnhealthyError, check_health
 
 
 def test_unreachable_database_raises_clear_error() -> None:

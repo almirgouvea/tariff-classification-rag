@@ -34,7 +34,7 @@ uv run pytest -m integration     # integration tests; skip locally without a DB,
 
 ## Architecture
 
-Package `src/customs_classifier/`:
+Package `src/tariff_classifier/`:
 
 | Module | Responsibility | Must not |
 | :---- | :---- | :---- |

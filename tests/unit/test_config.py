@@ -1,7 +1,7 @@
 import pytest
 from pydantic import ValidationError
 
-from customs_classifier.config import Settings
+from tariff_classifier.config import Settings
 
 DB_URL = "postgresql://user:pass@localhost:5432/customs"
 

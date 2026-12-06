@@ -3,8 +3,8 @@ import os
 import pytest
 from pydantic import ValidationError
 
-from customs_classifier.config import get_settings
-from customs_classifier.db import DatabaseUnhealthyError, check_health
+from tariff_classifier.config import get_settings
+from tariff_classifier.db import DatabaseUnhealthyError, check_health
 
 
 @pytest.fixture(scope="session")

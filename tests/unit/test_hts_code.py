@@ -1,7 +1,7 @@
 import pytest
 from pydantic import ValidationError
 
-from customs_classifier.domain.models import HTSCode
+from tariff_classifier.domain.models import HTSCode
 
 
 def test_parse_accepts_dotted_and_plain() -> None:
