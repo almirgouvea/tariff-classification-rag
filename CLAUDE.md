@@ -60,4 +60,4 @@ Model and retrieval use LangChain's interfaces (`BaseChatModel`, `BaseRetriever`
 
 ## Current stage
 
-Stage 0 (foundation) is implemented; it is done once the first GitHub Actions run is green (the Compose-based integration job has not run yet). Next: stage 1, downloading chapter 85 rulings and the HTS, recording source and date for each file.
+Stage 0 (foundation) is done: merged in PR #1 with both CI jobs green, including the Compose-based integration job. Next: stage 1, downloading chapter 85 rulings and the HTS, recording source and date for each file.

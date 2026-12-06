@@ -1,5 +1,7 @@
 # Customs Classification Assistant
 
+[![CI](https://github.com/almirgouvea/tariff-classification-rag/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/almirgouvea/tariff-classification-rag/actions/workflows/ci.yml)
+
 A RAG assistant that suggests the tariff classification of an imported product and **cites the customs rulings that support it**, so an analyst can check the answer before the goods ship.
 
 > **Status:** stage 0 of 12 (foundation). No retrieval or LLM code yet. See the [roadmap](#roadmap).
