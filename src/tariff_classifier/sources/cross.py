@@ -11,7 +11,7 @@ from datetime import date, datetime
 from pathlib import Path
 from typing import Any, Literal
 
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel, ConfigDict, ValidationError
 
 from tariff_classifier.domain.models import HTSCode
 from tariff_classifier.sources._files import json_bytes, sha256_hex, write_atomic
@@ -51,13 +51,40 @@ class RulingRecord(BaseModel):
     raw_sha256: str
 
 
-def _load_json(path: Path) -> dict[str, Any] | None:
-    """The JSON object in a file, or None if missing, truncated or not an object."""
+_ENVELOPE_KEYS = ("fetched_at", "source_url", "found_via", "depth")
+
+
+def _load_json(path: Path) -> tuple[dict[str, Any], bytes] | None:
+    """The JSON object in a file and its bytes, or None if missing, truncated or not an object."""
     try:
-        value = json.loads(path.read_bytes())
+        raw = path.read_bytes()
+        value = json.loads(raw)
     except (OSError, ValueError):
         return None
-    return value if isinstance(value, dict) else None
+    return (value, raw) if isinstance(value, dict) else None
+
+
+def _load_envelope(path: Path) -> tuple[dict[str, Any], bytes] | None:
+    """A cache envelope with every envelope key, or None. Wrong-shape files count as absent."""
+    loaded = _load_json(path)
+    if loaded is None or not all(key in loaded[0] for key in _ENVELOPE_KEYS):
+        return None
+    return loaded
+
+
+def validate_payload(number: str, payload: object) -> dict[str, Any]:
+    """Check a CROSS response before it is cached; a bad payload must never be cached.
+
+    Raises FetchError unless the payload is an object for the requested ruling, with text
+    that is a string (or absent).
+    """
+    if not isinstance(payload, dict):
+        raise FetchError(f"ruling {number}: response is not a JSON object")
+    if str(payload.get("rulingNumber", "")).upper() != number.upper():
+        raise FetchError(f"ruling {number}: response is for a different or missing ruling")
+    if not isinstance(payload.get("text") or "", str):
+        raise FetchError(f"ruling {number}: response text is not a string")
+    return payload
 
 
 class RulingStore:
@@ -73,18 +100,19 @@ class RulingStore:
         return self.root / f"{number}.404.json"
 
     def status(self, number: str) -> CacheStatus:
-        if _load_json(self.path(number)) is not None:
+        """Unreadable or wrong-shape files count as absent, so the next run refetches them."""
+        if self.load_record(number) is not None:
             return "cached"
-        if _load_json(self.not_found_path(number)) is not None:
+        if _load_envelope(self.not_found_path(number)) is not None:
             return "not_found"
         return "absent"
 
     def read(self, number: str) -> dict[str, Any]:
         """The envelope for a cached or not-found ruling. KeyError if neither is on disk."""
         for path in (self.path(number), self.not_found_path(number)):
-            envelope = _load_json(path)
-            if envelope is not None:
-                return envelope
+            loaded = _load_envelope(path)
+            if loaded is not None:
+                return loaded[0]
         raise KeyError(number)
 
     def _envelope(
@@ -126,15 +154,16 @@ class RulingStore:
         return sorted(names)
 
     def load_record(self, number: str) -> RulingRecord | None:
-        """The parsed record, or None if the ruling is not found or not cached."""
+        """The parsed record, or None if the ruling is not found, not cached or unreadable."""
+        loaded = _load_envelope(self.path(number))
+        if loaded is None:
+            return None
+        envelope, raw = loaded
         try:
-            raw = self.path(number).read_bytes()
-            envelope = json.loads(raw)
-        except (OSError, ValueError):
+            validate_payload(number, envelope.get("response"))
+            return record_from_envelope(envelope, raw)
+        except (FetchError, KeyError, TypeError, ValueError, ValidationError):
             return None
-        if not isinstance(envelope, dict):
-            return None
-        return record_from_envelope(envelope, raw)
 
 
 def fetch_ruling(
@@ -157,11 +186,9 @@ def fetch_ruling(
     if response.status_code != 200:
         raise FetchError(f"ruling {number}: unexpected HTTP {response.status_code}")
     try:
-        payload = response.json()
+        payload = validate_payload(number, response.json())
     except ValueError:
         raise FetchError(f"ruling {number}: response is not JSON") from None
-    if not isinstance(payload, dict):
-        raise FetchError(f"ruling {number}: response is not a JSON object")
     store.write(number, payload, fetched_at=now(), found_via=found_via, depth=depth)
     return "fetched"
 

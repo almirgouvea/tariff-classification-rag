@@ -90,3 +90,20 @@ def test_coverage_command_makes_no_requests(data_dir: Path) -> None:
     coverage.unlink()
     assert main(["coverage"], client_factory=_no_client, data_dir=data_dir) == 0
     assert coverage.is_file()
+
+
+def test_failed_ruling_exits_1_but_writes_manifest(
+    data_dir: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    main(["fetch-hts"], client_factory=_factory, data_dir=data_dir)
+
+    def failing() -> PoliteClient:
+        def handler(request: httpx.Request) -> httpx.Response:
+            return httpx.Response(500)
+
+        return fast_client(httpx.MockTransport(handler))
+
+    assert main(["collect-rulings"], client_factory=failing, data_dir=data_dir) == 1
+    assert "rerun" in capsys.readouterr().out
+    assert (data_dir / "manifest" / "rulings.csv").is_file()
+    assert (data_dir / "manifest" / "coverage.md").is_file()

@@ -65,11 +65,14 @@ class PoliteClient:
         sleep: Callable[[float], None] = time.sleep,
         now: Callable[[], datetime] = _utc_now,
     ) -> None:
+        # The throttle runs as a request hook so that every request on the wire waits,
+        # including retries and each hop of a redirect.
         self._http = httpx.Client(
             transport=transport,
             timeout=timeout_s,
             headers={"User-Agent": USER_AGENT},
             follow_redirects=True,
+            event_hooks={"request": [self._before_request]},
         )
         self._min_interval_s = min_interval_s
         self._max_attempts = max_attempts
@@ -78,6 +81,10 @@ class PoliteClient:
         self._now = now
         self._last_attempt: float | None = None
         self.attempts = 0
+
+    def _before_request(self, request: httpx.Request) -> None:
+        self._throttle()
+        self.attempts += 1
 
     def _throttle(self) -> None:
         if self._last_attempt is not None:
@@ -89,8 +96,6 @@ class PoliteClient:
     def get(self, url: str, params: Mapping[str, str] | None = None) -> httpx.Response:
         last_problem = ""
         for attempt in range(self._max_attempts):
-            self._throttle()
-            self.attempts += 1
             wait: float | None = None
             try:
                 response = self._http.get(url, params=params)

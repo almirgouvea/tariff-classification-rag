@@ -2,6 +2,7 @@ from datetime import UTC, date, datetime
 from pathlib import Path
 from typing import Any
 
+import httpx
 import pytest
 
 from tariff_classifier.domain.models import HTSCode
@@ -184,3 +185,22 @@ def test_collect_is_deterministic(tmp_path: Path) -> None:
         second.read(n)["found_via"] for n in second.numbers()
     ]
     assert first.read("N300002")["found_via"] == "cites:N300001"
+
+
+def test_collect_skips_a_failing_ruling_and_continues(tmp_path: Path) -> None:
+    payloads = {"N300001": _citing("N300001"), "N300003": _citing("N300003")}
+    calls: list[str] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        number = request.url.path.rsplit("/", 1)[-1]
+        calls.append(number)
+        if number == "N300002":
+            return httpx.Response(500)
+        return httpx.Response(200, json=payloads[number])
+
+    store = RulingStore(tmp_path / "cross")
+    cfg = CollectConfig(seeds_dir=_seed_dir(tmp_path, "N300001", "N300002", "N300003"))
+    report = collect(fast_client(httpx.MockTransport(handler)), store, cfg, now=_now)
+    assert (report.fetched, report.failed) == (2, 1)
+    assert "N300003" in calls
+    assert store.status("N300002") == "absent"

@@ -113,3 +113,17 @@ def test_gives_up_after_max_attempts() -> None:
         with pytest.raises(FetchError):
             client.get(URL)
         assert client.attempts == 3
+
+
+def test_redirect_hops_are_throttled_and_counted() -> None:
+    fake = FakeTime()
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.url.path == "/item":
+            return httpx.Response(302, headers={"Location": "https://example.test/moved"})
+        return httpx.Response(200)
+
+    with _client(handler, fake) as client:
+        assert client.get(URL).status_code == 200
+        assert client.attempts == 2
+    assert fake.sleeps == [1.0]

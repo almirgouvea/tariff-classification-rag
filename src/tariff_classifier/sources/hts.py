@@ -71,6 +71,13 @@ def _get_json(
         raise FetchError(f"GET {url}: response is not JSON") from None
 
 
+def _require_rows(value: object, what: str) -> list[dict[str, Any]]:
+    """A list of JSON objects, checked before anything is written to disk."""
+    if not isinstance(value, list) or not all(isinstance(row, dict) for row in value):
+        raise FetchError(f"{what} is not a list of rows")
+    return value
+
+
 def _digits(htsno: object) -> str:
     return str(htsno or "").strip().replace(".", "")
 
@@ -79,10 +86,9 @@ def fetch_hts_chapter85(
     client: PoliteClient, raw_dir: Path, *, now: Callable[[], datetime]
 ) -> HtsSnapshot:
     """Fetch the release list and the chapter 85 export of the current release."""
-    releases_response, releases = _get_json(client, RELEASES_URL)
-    current = next(
-        (r for r in releases if isinstance(r, dict) and r.get("status") == "current"), None
-    )
+    releases_response, releases_json = _get_json(client, RELEASES_URL)
+    releases = _require_rows(releases_json, "HTS release list")
+    current = next((r for r in releases if r.get("status") == "current"), None)
     if current is None:
         raise FetchError("HTS release list has no current release")
     name = str(current.get("name", ""))
@@ -93,9 +99,8 @@ def fetch_hts_chapter85(
     except ValueError:
         raise FetchError("HTS current release has no valid start date") from None
 
-    export_response, rows = _get_json(client, EXPORT_URL, EXPORT_PARAMS)
-    if not isinstance(rows, list):
-        raise FetchError("HTS export is not a list of rows")
+    export_response, rows_json = _get_json(client, EXPORT_URL, EXPORT_PARAMS)
+    rows = _require_rows(rows_json, "HTS export")
 
     write_atomic(raw_dir / f"{name}_releases.json", releases_response.content)
     sha = write_atomic(raw_dir / f"{name}_ch85.json", export_response.content)
@@ -115,9 +120,8 @@ def fetch_basic_edition(
 ) -> BasicEditionSnapshot:
     """Fetch the basic edition of `year` (all chapters) and keep the raw file."""
     url = BASIC_EDITION_URL.format(year=year)
-    response, rows = _get_json(client, url)
-    if not isinstance(rows, list):
-        raise FetchError(f"HTS basic edition {year} is not a list of rows")
+    response, rows_json = _get_json(client, url)
+    rows = _require_rows(rows_json, f"HTS basic edition {year}")
     sha = write_atomic(raw_dir / f"hts_{year}_basic.json", response.content)
     return BasicEditionSnapshot(
         year=year,

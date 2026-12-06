@@ -13,7 +13,7 @@ from datetime import date, datetime
 from pathlib import Path
 
 from tariff_classifier.sources.cross import RulingRecord, RulingStore, fetch_ruling
-from tariff_classifier.sources.http import PoliteClient
+from tariff_classifier.sources.http import FetchError, PoliteClient
 from tariff_classifier.sources.ruling_ids import extract_seed_ids
 
 
@@ -33,6 +33,7 @@ class CollectReport:
     fetched: int = 0
     cached: int = 0
     not_found: int = 0
+    failed: int = 0
     attempts: int = 0
     budget_exhausted: bool = False
 
@@ -90,7 +91,10 @@ def collect(
 
     The queue is ordered by (depth, number), so the same seeds and responses always give
     the same files. Cached rulings are processed too (their links are followed) without
-    spending budget, which makes an interrupted or budget-limited run resumable.
+    spending budget, which makes an interrupted or budget-limited run resumable. A ruling
+    that fails after every retry is counted, left uncached and retried by the next run; it
+    does not stop the crawl. `found_via` and `depth` keep the values of the first run that
+    cached a ruling.
     """
     seeds = load_seeds(config.seeds_dir)
     report = CollectReport(seeds=len(seeds))
@@ -103,7 +107,11 @@ def collect(
         if store.status(number) == "absent" and client.attempts >= config.budget:
             report.budget_exhausted = True
             break
-        outcome = fetch_ruling(client, store, number, found_via=found_via, depth=depth, now=now)
+        try:
+            outcome = fetch_ruling(client, store, number, found_via=found_via, depth=depth, now=now)
+        except FetchError:
+            report.failed += 1
+            continue
         if outcome == "fetched":
             report.fetched += 1
         elif outcome == "cached":

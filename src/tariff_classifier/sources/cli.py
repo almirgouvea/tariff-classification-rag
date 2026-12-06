@@ -26,7 +26,7 @@ from tariff_classifier.sources.hts import (
     load_hts_codes,
     write_hts_manifest,
 )
-from tariff_classifier.sources.http import FetchError, PoliteClient
+from tariff_classifier.sources.http import PoliteClient
 from tariff_classifier.sources.manifest import build_rows, write_coverage, write_rulings_csv
 
 
@@ -84,17 +84,13 @@ def _rebuild(paths: _Paths, config: CollectConfig) -> int:
 
 
 def _collect(paths: _Paths, config: CollectConfig, client: PoliteClient) -> int:
-    status = 0
-    try:
-        report = collect(client, RulingStore(paths.cross), config, now=_utc_now)
-    except FetchError as exc:
-        print(f"collection stopped: {exc}. Rerun to continue.", file=sys.stderr)
-        status = 1
-    else:
-        print(" ".join(f"{key}={value}" for key, value in asdict(report).items()))
-        if report.budget_exhausted:
-            print("budget exhausted: rerun collect-rulings to continue from the cache")
-    return _rebuild(paths, config) or status
+    report = collect(client, RulingStore(paths.cross), config, now=_utc_now)
+    print(" ".join(f"{key}={value}" for key, value in asdict(report).items()))
+    if report.budget_exhausted:
+        print("budget exhausted: rerun collect-rulings to continue from the cache")
+    if report.failed:
+        print(f"{report.failed} ruling(s) failed after retries: rerun collect-rulings later")
+    return _rebuild(paths, config) or (1 if report.failed else 0)
 
 
 def main(

@@ -7,7 +7,7 @@ from typing import Any
 import pytest
 
 from tariff_classifier.sources.cross import RulingStore, fetch_ruling
-from tariff_classifier.sources.http import PoliteClient
+from tariff_classifier.sources.http import FetchError, PoliteClient
 
 from .fixtures import fast_client, ruling_payload, ruling_transport
 
@@ -130,3 +130,34 @@ def test_numbers_lists_found_and_not_found(store: RulingStore) -> None:
     _fetch(client, store, "N300001")
     _fetch(client, store, "N000404")
     assert store.numbers() == ["N000404", "N300001"]
+
+
+@pytest.mark.parametrize(
+    "payload",
+    [
+        {},
+        {"message": "temporarily unavailable"},
+        ruling_payload("N300002"),
+        ruling_payload("N300001", text=None) | {"text": ["paragraph"]},
+    ],
+)
+def test_malformed_payload_is_not_cached(store: RulingStore, payload: dict[str, Any]) -> None:
+    client = fast_client(ruling_transport({"N300001": payload}))
+    with pytest.raises(FetchError):
+        _fetch(client, store, "N300001")
+    assert store.status("N300001") == "absent"
+    assert store.numbers() == []
+
+
+@pytest.mark.parametrize("content", ['{"fetched_at": "x"}', "{}", "[]"])
+def test_wrong_shape_cache_file_counts_as_absent(store: RulingStore, content: str) -> None:
+    store.root.mkdir(parents=True)
+    store.path("N300001").write_text(content, encoding="utf-8")
+    store.not_found_path("N300002").write_text(content, encoding="utf-8")
+    assert store.status("N300001") == "absent"
+    assert store.status("N300002") == "absent"
+    assert store.load_record("N300001") is None
+    calls: list[str] = []
+    assert _fetch(_client({"N300001": ruling_payload("N300001")}, calls), store, "N300001") == (
+        "fetched"
+    )

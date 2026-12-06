@@ -119,3 +119,17 @@ def test_write_hts_manifest_roundtrip(tmp_path: Path) -> None:
     assert HtsSnapshot.model_validate(data["current"]) == current
     years = [BasicEditionSnapshot.model_validate(b).year for b in data["basic_editions"]]
     assert years == [2025, 2026]
+
+
+@pytest.mark.parametrize(("releases", "rows"), [(None, EXPORT_ROWS), (RELEASES, [None])])
+def test_malformed_hts_response_raises_before_writing(
+    tmp_path: Path, releases: object, rows: object
+) -> None:
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.url.path.endswith("/releaseList"):
+            return httpx.Response(200, json=releases)
+        return httpx.Response(200, json=rows)
+
+    with pytest.raises(FetchError):
+        fetch_hts_chapter85(fast_client(httpx.MockTransport(handler)), tmp_path, now=lambda: NOW)
+    assert list(tmp_path.iterdir()) == []
