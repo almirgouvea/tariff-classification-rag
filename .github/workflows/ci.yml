@@ -1,0 +1,48 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  quality:
+    name: Lint, types and unit tests
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: astral-sh/setup-uv@v7
+        with:
+          enable-cache: true
+      - run: uv sync --locked
+      - run: uv run ruff check .
+      - run: uv run ruff format --check .
+      - run: uv run mypy
+      - run: uv run pytest
+
+  integration:
+    name: Integration tests (docker compose + pgvector)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: astral-sh/setup-uv@v7
+        with:
+          enable-cache: true
+      # Local development values only; no secrets are needed at this stage.
+      - run: cp .env.example .env
+      - run: docker compose up -d --wait
+      - run: uv sync --locked
+      # GitHub sets CI=true, so an unreachable database fails these tests instead of skipping.
+      - run: uv run pytest -m integration
+      - name: Database logs and teardown
+        if: always()
+        run: |
+          docker compose logs db
+          docker compose down -v
