@@ -12,22 +12,31 @@ class DatabaseUnhealthyError(RuntimeError):
 def check_health(database_url: str, timeout_s: float = 3.0) -> str:
     """Connect, confirm pgvector is installed, and return its version.
 
-    Raises DatabaseUnhealthyError with a message that never contains the URL (it may hold a
-    password).
+    Raises DatabaseUnhealthyError. Connection errors are reported without libpq's message and
+    without exception chaining, because libpq echoes parts of the URL (with an unencoded "@" in
+    the password, part of the password shows up as the host name). Debug connectivity with
+    `docker compose ps` / `psql` instead.
     """
     # libpq takes whole seconds and treats anything below 2 as 2.
     connect_timeout = max(2, math.ceil(timeout_s))
     try:
-        with psycopg.connect(database_url, connect_timeout=connect_timeout) as conn:
+        conn = psycopg.connect(database_url, connect_timeout=connect_timeout)
+    except psycopg.OperationalError:
+        raise DatabaseUnhealthyError(
+            "cannot connect to the database: check that it is running "
+            "(docker compose up -d --wait) and that DATABASE_URL is correct"
+        ) from None
+    except psycopg.Error:
+        raise DatabaseUnhealthyError("DATABASE_URL is not a valid connection string") from None
+
+    with conn:
+        try:
             row = conn.execute(
                 "SELECT extversion FROM pg_extension WHERE extname = 'vector'"
             ).fetchone()
-    except psycopg.OperationalError as exc:
-        # libpq connection errors name host and port, never the password.
-        raise DatabaseUnhealthyError(f"cannot connect to database: {exc}") from exc
-    except psycopg.Error:
-        # Parse errors can echo the URL back, so the original message is dropped.
-        raise DatabaseUnhealthyError("invalid database URL") from None
+        except psycopg.Error as exc:
+            # Connected already: query errors carry no connection string, so keep the detail.
+            raise DatabaseUnhealthyError(f"health query failed: {exc}") from exc
 
     if row is None:
         raise DatabaseUnhealthyError("pgvector extension not installed")
