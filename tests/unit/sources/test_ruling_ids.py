@@ -75,6 +75,24 @@ def test_tariffs_union_field_and_text() -> None:
     assert parsed.source == "field+text"
 
 
+def test_tariffs_from_applicable_subheading_phrase() -> None:
+    # Combined classification and origin rulings may have no "TARIFF NO.:" line, and real
+    # texts sometimes arrive with line breaks flattened to spaces.
+    text = (
+        "N366384 CATEGORY: Classification; Origin Example Importer LLC RE: The tariff "
+        "classification of spark plugs. The applicable subheading for the automotive "
+        "spark plugs will be 8511.10.0000, Harmonized Tariff Schedule of the United States."
+    )
+    parsed = parse_tariffs("", text)
+    assert _digits(parsed.codes) == ("8511100000",)
+    assert parsed.source == "text"
+
+
+def test_tariffs_ignore_suggested_code_without_phrase() -> None:
+    text = "In your request, you suggest the correct heading should be 8537.10.9170."
+    assert parse_tariffs("", text).codes == ()
+
+
 def test_tariffs_missing() -> None:
     parsed = parse_tariffs(None, "no codes")
     assert parsed.codes == ()

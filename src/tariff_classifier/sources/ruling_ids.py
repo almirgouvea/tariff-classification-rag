@@ -31,6 +31,12 @@ _CODE = r"\d{4}\.\d{2}(?:\.\d{2}(?:\.?\d{2})?)?"
 _CODE_FULL = re.compile(_CODE)
 _CODE_IN_TEXT = re.compile(rf"(?<![\d.]){_CODE}(?!\d)")
 _TARIFF_LABEL = re.compile(r"TARIFF NO\.?:", re.IGNORECASE)
+# The holding sentence of a NY ruling: "The applicable subheading for <product> will be <code>".
+# Rulings that combine classification and origin often have no "TARIFF NO.:" line.
+_HOLDING = re.compile(
+    rf"applicable (?:sub)?heading\b.{{0,300}}?\bwill be\s+({_CODE})(?!\d)",
+    re.IGNORECASE | re.DOTALL,
+)
 _FIRST_LETTER = re.compile(r"[A-Za-z]")
 _FIELD_SEPARATORS = re.compile(r"[,;\s]+")
 
@@ -116,11 +122,18 @@ def _codes_from_text(text: str) -> set[HTSCode]:
             code = _parse_code(token)
             if code is not None:
                 codes.add(code)
+    for token in _HOLDING.findall(text):
+        code = _parse_code(token)
+        if code is not None:
+            codes.add(code)
     return codes
 
 
 def parse_tariffs(field: str | None, text: str) -> TariffParse:
-    """Tariff codes from the API `tariffs` field and the `TARIFF NO.:` line(s) of the text.
+    """Tariff codes from the API `tariffs` field and the text.
+
+    The text is read in two places: the `TARIFF NO.:` line(s) and the holding sentence
+    ("The applicable subheading for ... will be <code>").
 
     The field is often empty for recent rulings while the text has the codes, so both are
     read and merged. Field tokens that are not valid codes are counted, never kept.
