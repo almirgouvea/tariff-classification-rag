@@ -19,6 +19,7 @@ Customs classification assistant: given a product description, it suggests the U
 5. **No evaluation leakage.** Rulings in the test set never enter the search index, and neither do rulings that cite, modify or revoke them.
 6. **Every LLM provider call is mocked in `tests/`.** Real-model runs belong in `evals/`.
 7. **Secrets never reach logs or errors.** Keys are `SecretStr`; the database URL is `repr=False`; connection errors never include libpq's message, because it can echo part of the URL. Every new error path that touches configuration gets a test asserting that no secret appears in the full traceback.
+8. **Polite, authorized data collection.** Never bypass reCAPTCHA, call CROSS search/export/bulk endpoints, or enumerate ruling numbers. The only CROSS call is `GET /api/ruling/{number}`, at most 1 request per second (retries included), with the generic User-Agent in `sources/http.py`. Raw ruling text stays in `data/raw/` (gitignored) because rulings name requesters; committed manifests hold numbers, dates, codes and links only.
 
 ## Security rules for upcoming stages
 
@@ -45,6 +46,9 @@ uv run mypy                      # strict type check (src and tests)
 uv run pytest                    # unit tests only (integration deselected by default)
 docker compose up -d --wait      # Postgres 17 + pgvector
 uv run pytest -m integration     # integration tests; skip locally without a DB, fail in CI
+uv run python -m tariff_classifier.sources fetch-hts        # HTS ch. 85 + basic editions (network)
+uv run python -m tariff_classifier.sources collect-rulings  # seeds in data/raw/cross_search + citations (network)
+uv run python -m tariff_classifier.sources coverage         # rebuild data/manifest from disk only
 ```
 
 ## Architecture
@@ -59,6 +63,7 @@ Package `src/tariff_classifier/`:
 | `rag/` | `classify_product` use case: retrieve, prompt, validate (Pydantic), cite | Depend on a concrete database |
 | `agent/` | Tool-using agent (stage 9) | — |
 | `api/` | FastAPI layer (stage 8) | Hold business rules |
+| `sources/` | Network adapters for CBP CROSS and USITC HTS, the citation-following collector, the manifest and coverage report. Tests use `httpx.MockTransport`, never the network | Be imported by `rag/` or `retrieval/` at query time |
 | `config.py` | `Settings` from environment (`pydantic-settings`, keys as `SecretStr`) | — |
 | `db.py` | Connection and `check_health` | — |
 
@@ -75,4 +80,4 @@ Model and retrieval use LangChain's interfaces (`BaseChatModel`, `BaseRetriever`
 
 ## Current stage
 
-Stage 0 (foundation) is done: merged in PR #1 with both CI jobs green, including the Compose-based integration job. Next: stage 1, downloading chapter 85 rulings and the HTS, recording source and date for each file.
+Stages 0 (foundation) and 1 (data collection) are done. Stage 1 committed `data/manifest/` (rulings.csv, hts.json, coverage.md); raw files stay local. Next: stage 2, holding out the test set and settling the leakage rule. Stage 2 revisits the current wording that excludes rulings which *cite* a test ruling: a cited precedent on a similar product is legitimate evidence, while revocations and modifications repeat the answer. The manifest keeps every relation so the rule can be decided with data.
