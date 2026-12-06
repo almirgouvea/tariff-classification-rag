@@ -2,20 +2,27 @@
 
 from functools import lru_cache
 
-from pydantic import SecretStr
+from pydantic import Field, SecretStr
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
 class Settings(BaseSettings):
-    # env_ignore_empty: "OPENAI_API_KEY=" (as in .env.example) means unset, not a blank key.
-    model_config = SettingsConfigDict(env_file=".env", extra="ignore", env_ignore_empty=True)
+    model_config = SettingsConfigDict(
+        env_file=".env",
+        extra="ignore",
+        # "OPENAI_API_KEY=" (as in .env.example) means unset, not a blank key.
+        env_ignore_empty=True,
+        # Validation errors would otherwise echo every input, API keys included.
+        hide_input_in_errors=True,
+    )
 
-    database_url: str
+    # repr=False: the URL usually embeds the database password.
+    database_url: str = Field(repr=False)
     anthropic_api_key: SecretStr | None = None
     openai_api_key: SecretStr | None = None
 
 
 @lru_cache
 def get_settings() -> Settings:
-    """Settings for the running process, validated once (fails fast if something is missing)."""
+    """Settings for the running process, validated on first use (fails if something is missing)."""
     return Settings()

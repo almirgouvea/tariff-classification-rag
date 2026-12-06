@@ -139,6 +139,6 @@ Filled in as each stage is measured.
 | pgvector in Postgres | Qdrant, Azure AI Search | One database for vectors, full-text (hybrid search) and the tariff table; no cloud lock-in |
 | psycopg 3 | psycopg2, asyncpg | Driver used by `langchain-postgres`; typed, with async support |
 | A dependency enters when it is used | Install the whole stack on day 1 | Every locked dependency has a reason; LangChain arrives in stage 4 |
-| API keys as `SecretStr` via `pydantic-settings` | Reading `os.environ` ad hoc | Validated at startup (fails fast) and never printed in logs or `repr` |
+| API keys as `SecretStr` via `pydantic-settings` | Reading `os.environ` ad hoc | Validated in one place when settings load (a missing value fails immediately with a clear error); keys and the database URL stay out of `repr` and of validation errors |
 | Postgres healthcheck over TCP | Default `pg_isready` over the Unix socket | During init the server listens only on the socket, so a socket check reports "ready" before the extension exists |
 | `.gitattributes` forcing LF | Git defaults on Windows | Init scripts with CRLF break inside Linux containers |

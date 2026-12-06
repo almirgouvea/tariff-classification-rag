@@ -23,6 +23,7 @@ Customs classification assistant: given a product description, it suggests the U
 
 ```bash
 uv sync                          # install (Python 3.13, locked deps)
+cp .env.example .env             # once per clone; Compose and Settings read it
 uv run ruff check .              # lint
 uv run ruff format .             # format
 uv run mypy                      # strict type check (src and tests)
@@ -59,4 +60,4 @@ Model and retrieval use LangChain's interfaces (`BaseChatModel`, `BaseRetriever`
 
 ## Current stage
 
-Stage 0 (foundation) done. Next: stage 1, downloading chapter 85 rulings and the HTS, recording source and date for each file.
+Stage 0 (foundation) is implemented; it is done once the first GitHub Actions run is green (the Compose-based integration job has not run yet). Next: stage 1, downloading chapter 85 rulings and the HTS, recording source and date for each file.
