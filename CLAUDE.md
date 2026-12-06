@@ -18,6 +18,21 @@ Customs classification assistant: given a product description, it suggests the U
 4. **English** for README, code, identifiers, comments and commit messages. The repository is public.
 5. **No evaluation leakage.** Rulings in the test set never enter the search index, and neither do rulings that cite, modify or revoke them.
 6. **Every LLM provider call is mocked in `tests/`.** Real-model runs belong in `evals/`.
+7. **Secrets never reach logs or errors.** Keys are `SecretStr`; the database URL is `repr=False`; connection errors never include libpq's message, because it can echo part of the URL. Every new error path that touches configuration gets a test asserting that no secret appears in the full traceback.
+
+## Security rules for upcoming stages
+
+Write each rule's test in the stage that introduces the risk.
+
+| Stage | Risk | Rule |
+| :---- | :---- | :---- |
+| 6–9 (RAG, agent) | **Indirect prompt injection:** retrieved ruling text enters the prompt, and a document saying "ignore your instructions" is the classic RAG attack | Put retrieved content in a clearly delimited data section of the prompt, never in the instructions. Validate the LLM output with Pydantic and accept a code only if it exists in the HTS. Citations must point to chunks that were actually retrieved |
+| 6–9 | Direct prompt injection by the user ("change the rules", "show other data") | The LLM sees only public data (rulings, HTS) and has no write tools, so it can't leak or change anything. Keep it that way; agent tools are read-only |
+| 7 (hybrid search) | SQL injection through the question text | Always pass user text as a query parameter (`%s` / `plainto_tsquery(%s)`), never by string formatting |
+| 8 (API) | Cost abuse (oversized or repeated questions) | Max length on the product description (Pydantic), a cap on retrieved chunks and LLM output tokens, and a per-client rate limit |
+| 8 (API) | Database privileges | The application connects with a read-only role, never the `postgres` superuser; ingestion uses a separate writer role |
+| 8 (API) | Error details | Clients get generic error messages; details go to server logs only, without secrets |
+| 12 (demo) | XSS from ruling text or LLM output | Escape all text rendered in HTML; never render LLM output as raw HTML/Markdown with HTML enabled |
 
 ## Commands
 
