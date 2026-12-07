@@ -4,7 +4,7 @@
 
 A RAG assistant that suggests the tariff classification of an imported product and **cites the customs rulings that support it**, so an analyst can check the answer before the goods ship.
 
-> **Status:** stage 1 of 12 (data collection): the collection tooling is done; the corpus is still being gathered (28 of the 50–100 rulings v1 needs). No retrieval or LLM code yet. See the [roadmap](#roadmap).
+> **Status:** stage 1 of 12 (data collection) is done: 368 chapter 85 rulings collected. No retrieval or LLM code yet. See the [roadmap](#roadmap).
 
 ## The problem
 
@@ -52,21 +52,21 @@ uv run python -m tariff_classifier.sources coverage         # rebuild the manife
 - **Discovery without scraping.** CROSS search is protected by reCAPTCHA, so the collector never calls it and never enumerates ruling numbers. It starts from ruling numbers saved in the browser, fetches each one from the public `GET /api/ruling/{number}` endpoint, and follows the links that kept rulings make to other rulings (citations, revocations, modifications). One request per second, retries included.
 - **Resumable.** Every response is cached on disk (404s too), so a rerun continues where the last one stopped and spends no requests on what it already has.
 - **What is committed, and what is not.** Ruling texts name the people and companies who asked for them, so raw files stay in `data/raw/` (gitignored). The repository holds [`data/manifest/`](data/manifest/): one row per ruling with numbers, dates, codes, links and the SHA-256 of the raw file, plus the HTS provenance and a [coverage report](data/manifest/coverage.md).
-- **Tariff schedule versions.** The HTS API always serves the current revision and cannot return an older one, so the raw file, its release name and its hash are the provenance. Because the schedule changes even within a year (between the 2026 basic edition and Revision 23, chapter 85 lost 8 statistical codes and gained 17), each ruling's codes are also checked against an approximation of the codes valid during its year: that year's basic edition plus the next one (or the current revision, for the latest year). This separates nomenclature changes from extraction errors, but it is a signal, not proof: a code introduced early in the following year also passes.
+- **Tariff schedule versions.** The HTS API always serves the current revision and cannot return an older one, so the raw file, its release name and its hash are the provenance. Because the schedule changes even within a year (between the 2026 basic edition and Revision 23, chapter 85 lost 8 statistical codes and gained 17), each ruling's codes are also checked against an approximation of the codes valid during its year: that year's basic edition plus the next one (or the current revision, for the latest year). This separates nomenclature changes from extraction errors, but it is a signal, not proof: a code introduced early in the following year also passes. In the collected data, 17 kept rulings use codes missing from today's schedule, but only 1 fails the check for its own year; the other 16 are codes the schedule removed after the ruling.
 
-**First run** (HTS 2026 Revision 23; NY rulings dated 2025 or later; seeds from one CROSS "latest rulings" export, all chapters):
+**Collection** (HTS 2026 Revision 23; NY rulings dated 2025 or later; seeds from two CROSS exports: the latest rulings across all chapters, and a chapter 85 search):
 
 | Step | Rulings |
 | :---- | ----: |
-| Checked | 290 |
-| Not found | 1 |
-| Excluded: headquarters (HQ) collection | 23 |
-| Excluded: dated before 2025 | 2 |
-| Excluded: no tariff code (mostly country-of-origin rulings) | 50 |
-| Excluded: no chapter 85 code | 186 |
-| **Kept** | **28** |
+| Checked | 768 |
+| Not found | 3 |
+| Excluded: headquarters (HQ) collection | 32 |
+| Excluded: dated before 2025 | 11 |
+| Excluded: no tariff code (mostly country-of-origin rulings) | 73 |
+| Excluded: no chapter 85 code | 281 |
+| **Kept** | **368** |
 
-The seeds covered every chapter, so most rulings fall outside chapter 85, and few kept rulings cite others. The coverage report flags headings with fewer than 5 kept rulings; targeted searches for those headings are the next step towards the 50–100 rulings v1 needs.
+Kept rulings concentrate where imports of electronics do: 8543 (other electrical apparatus, 71), 8544 (cables, 49), 8518 (audio, 46), 8507 (batteries, 24), 8537 (control panels, 22), 8517 (communication devices, 21) and 8536 (connectors and switches, 20). Headings with fewer than 5 kept rulings are flagged in the [coverage report](data/manifest/coverage.md); questions about them test abstention. Recent rulings rarely cite others within the date range, so almost every kept ruling came from the seeds. The corpus is larger than the 50–100 rulings first planned; which rulings go into the test set and the index is decided, with numbers, in stages 2 and 5.
 
 ## Architecture
 
@@ -129,7 +129,7 @@ Each stage ends with something working. No improvement is accepted without a num
 | # | Stage | Measures |
 | :---- | :---- | :---- |
 | 0 ✅ | Product definition, architecture, repository skeleton and CI | — |
-| 1 🔄 | Download chapter rulings and the HTS, recording source and date of each file (tooling done; corpus 28/50+) | Collection funnel, coverage per heading |
+| 1 ✅ | Download chapter rulings and the HTS, recording source and date of each file | Collection funnel, coverage per heading |
 | 2 | Hold out the test set (~20 rulings: description → correct code) | — |
 | 3 | Evaluation script | Accuracy at 4, 6 and 8 digits |
 | 4 | **Baseline:** LLM only, no retrieval, via LangChain, traced in Langfuse | Baseline, cost, latency |

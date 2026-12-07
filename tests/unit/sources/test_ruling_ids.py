@@ -104,3 +104,10 @@ def test_tariffs_invalid_counted_not_kept() -> None:
     assert parsed.codes == ()
     assert parsed.n_invalid == 2
     assert parsed.source == "missing"
+
+
+def test_tariffs_drop_a_code_that_prefixes_another() -> None:
+    # The text often names the subheading ("8528.52") while the field has the full code.
+    parsed = parse_tariffs("8528.52.0000", "TARIFF NO.: 8528.52\rDear Sir:")
+    assert _digits(parsed.codes) == ("8528520000",)
+    assert parsed.source == "field+text"
