@@ -1,0 +1,29 @@
+{
+  "basic_editions": [
+    {
+      "fetched_at": "2026-12-06T21:28:40.733380Z",
+      "last_modified": "Thu, 02 Jan 2025 16:36:57 GMT",
+      "n_rows": 35859,
+      "raw_sha256": "fe9de40662e7ab4d263f3dfb2d9090f8f78892bf881ce521628bbb5440829d01",
+      "url": "https://www.usitc.gov/sites/default/files/tata/hts/hts_2025_basic_edition_json.json",
+      "year": 2025
+    },
+    {
+      "fetched_at": "2026-12-06T21:28:41.280138Z",
+      "last_modified": "Wed, 31 Dec 2025 19:23:07 GMT",
+      "n_rows": 35571,
+      "raw_sha256": "a718007c8455c93a88ddc68f15f036cee10e9a820065a4c356da1481f4131858",
+      "url": "https://www.usitc.gov/sites/default/files/tata/hts/hts_2026_basic_edition_json.json",
+      "year": 2026
+    }
+  ],
+  "current": {
+    "export_url": "https://hts.usitc.gov/reststop/exportList?from=8501&to=8549.99.99.99&format=JSON&styles=false",
+    "fetched_at": "2026-12-06T21:28:39.080546Z",
+    "n_10_digit": 982,
+    "n_rows": 1568,
+    "raw_sha256": "b23c7fdf8255d691b3f309c0f98b206188561d4fb18486f4406bbffecd4ac446",
+    "release_name": "2026HTSRev23",
+    "release_start_date": "2026-11-10"
+  }
+}
