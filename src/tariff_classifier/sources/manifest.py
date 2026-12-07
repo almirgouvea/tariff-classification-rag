@@ -52,12 +52,20 @@ def _join(values: Iterable[str]) -> str:
     return ";".join(values)
 
 
+def _is_valid_line(digits: str, valid: frozenset[str]) -> bool:
+    return digits in valid or any(line.startswith(digits) for line in valid)
+
+
 def _codes_in(codes: Sequence[HTSCode], valid: frozenset[str] | None, chapter: str) -> str:
-    """all / some / none of the chapter's codes are in `valid`; n/a if nothing to check."""
+    """all / some / none of the chapter's codes are valid lines; n/a if nothing to check.
+
+    A code is valid if it is a line of `valid` or a prefix of one: the HTS may list a tariff
+    line only at 10 digits (8518.22.0000), and a ruling may write it at 8 (8518.22.00).
+    """
     in_chapter = [code.digits for code in codes if code.digits.startswith(chapter)]
     if not in_chapter or valid is None:
         return "n/a"
-    found = sum(1 for digits in in_chapter if digits in valid)
+    found = sum(1 for digits in in_chapter if _is_valid_line(digits, valid))
     if found == len(in_chapter):
         return "all"
     return "none" if found == 0 else "some"

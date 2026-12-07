@@ -172,3 +172,14 @@ def test_coverage_funnel(store: RulingStore, tmp_path: Path) -> None:
     assert "| Not found | 1 |" in markdown
     assert "| Excluded: collection | 1 |" in markdown
     assert "| Kept | 1 |" in markdown
+
+
+def test_codes_in_hts_accepts_a_code_that_prefixes_a_valid_line(
+    store: RulingStore, tmp_path: Path
+) -> None:
+    # The HTS may list a tariff line only at 10 digits (8518.22.0000), so the 8-digit
+    # form a ruling writes (8518.22.00) is still a valid line.
+    _put(store, ruling_payload("N300001", tariffs="8518.22.00"))
+    rows = _rows(store, tmp_path, {"8518220000"}, {2025: frozenset({"8518220000"})})
+    assert rows[0]["codes_in_hts"] == "all"
+    assert rows[0]["codes_in_hts_ruling_year"] == "all"

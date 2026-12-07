@@ -149,5 +149,12 @@ def parse_tariffs(field: str | None, text: str) -> TariffParse:
         source = "text"
     else:
         source = "missing"
-    codes = tuple(sorted(field_codes | text_codes, key=lambda code: code.digits))
+    merged = field_codes | text_codes
+    # "8528.52" in the text and "8528.52.0000" in the field are one code, not two.
+    kept = {
+        code
+        for code in merged
+        if not any(other.digits.startswith(code.digits) for other in merged if other != code)
+    }
+    codes = tuple(sorted(kept, key=lambda code: code.digits))
     return TariffParse(codes=codes, source=source, n_invalid=n_invalid)
