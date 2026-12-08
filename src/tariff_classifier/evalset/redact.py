@@ -1,0 +1,222 @@
+"""Find the requester's names in a ruling letter, replace them in the description, and
+refuse to publish a description that still contains one.
+
+Terms come from the address block, the greeting and "on behalf of ...". When a company
+name is also the product brand, it is still redacted: losing a little product detail is
+better than publishing who asked. Company names are matched in full and by their
+distinctive words, so "Acme Widgets Inc." also catches a bare "Acme".
+
+A word that other requesters' descriptions use often ("audio", "cable", "light") is a
+product word, not a name: it is never a term on its own, only inside a longer name. The
+surname in the greeting is always a term.
+"""
+
+import re
+from collections import Counter
+from collections.abc import Iterable
+
+from tariff_classifier.evalset.config import COMMON_WORD_RULINGS
+
+REDACTION = "[requester]"
+
+_MIN_TERM_LETTERS = 3
+
+_LEGAL_FORMS = frozenset(
+    [
+        "inc",
+        "incorporated",
+        "llc",
+        "ltd",
+        "limited",
+        "co",
+        "corp",
+        "corporation",
+        "company",
+        "gmbh",
+        "sa",
+        "bv",
+        "nv",
+        "plc",
+        "lp",
+        "llp",
+        "ag",
+        "srl",
+        "spa",
+        "pte",
+        "pty",
+        "kg",
+        "kk",
+    ]
+)
+_HONORIFICS = frozenset(
+    ["mr", "mrs", "ms", "miss", "dr", "sir", "madam", "sirs", "gentlemen", "attn", "attention"]
+)
+# Words that describe many companies, plus countries that end address blocks. A term made
+# only of these would redact ordinary product words ("electronics", "made in Korea").
+_GENERIC_WORDS = frozenset(
+    [
+        "electronics",
+        "electronic",
+        "electric",
+        "electrical",
+        "international",
+        "technology",
+        "technologies",
+        "tech",
+        "group",
+        "trading",
+        "industries",
+        "industrial",
+        "usa",
+        "america",
+        "american",
+        "global",
+        "products",
+        "enterprises",
+        "enterprise",
+        "holdings",
+        "imports",
+        "import",
+        "export",
+        "exports",
+        "logistics",
+        "customs",
+        "brokers",
+        "broker",
+        "services",
+        "service",
+        "solutions",
+        "systems",
+        "manufacturing",
+        "supply",
+        "supplies",
+        "your",
+        "client",
+        "clients",
+        "the",
+        "and",
+        "of",
+        "for",
+        "our",
+        "china",
+        "taiwan",
+        "korea",
+        "south",
+        "north",
+        "japan",
+        "vietnam",
+        "viet",
+        "nam",
+        "hong",
+        "kong",
+        "canada",
+        "mexico",
+        "germany",
+        "india",
+        "thailand",
+        "malaysia",
+        "singapore",
+        "united",
+        "states",
+        "kingdom",
+        "republic",
+        "philippines",
+        "indonesia",
+        "israel",
+        "italy",
+        "france",
+        "spain",
+        "netherlands",
+    ]
+)
+_STOP_WORDS = _LEGAL_FORMS | _HONORIFICS | _GENERIC_WORDS
+
+_WORD = re.compile(r"[^\W\d_][\w'&-]*")
+_LINE_OR_GAP = re.compile(r"\r\n|\r|\n|[ \t]{2,}")
+_HEADER = re.compile(
+    r"TARIFF NO\.?:[ \t]*(?:[\d.]+[ \t]*[;,]?[ \t]*)*|CATEGORY:[ \t]*\w+|CLA-2-\S+",
+    re.IGNORECASE,
+)
+_RE_LINE = re.compile(r"\bRE:", re.IGNORECASE)
+_DEAR = re.compile(r"\bDear\s+([^:,\r\n]{1,80})[:,]")
+_BEHALF = re.compile(r"\bon behalf of\s+(?:your\s+client,\s*)?([^,.;\r\n]{1,80})", re.IGNORECASE)
+
+
+def _key(word: str) -> str:
+    return word.strip(".,'").lower()
+
+
+def _name_terms(name: str, common: frozenset[str], *, person: bool = False) -> set[str]:
+    """The name, its distinctive part, and each distinctive word that is not a common word."""
+    name = name.strip(" ,;:")
+    words = _WORD.findall(name)
+    distinctive = [w for w in words if _key(w) not in _STOP_WORDS]
+    if not distinctive:
+        return set()
+    singles = {
+        w for w in distinctive if len(w) >= _MIN_TERM_LETTERS and (person or _key(w) not in common)
+    }
+    terms = set(singles)
+    for phrase, n_words in ((name, len(words)), (" ".join(distinctive), len(distinctive))):
+        if n_words > 1 or phrase in singles:
+            terms.add(phrase)
+    return {t for t in terms if len(t) >= _MIN_TERM_LETTERS}
+
+
+def _address_segments(text: str) -> list[str]:
+    """Digit-free lines between the letter header and "RE:" (street and zip lines dropped)."""
+    re_line = _RE_LINE.search(text)
+    if re_line is None:
+        return []
+    start = max((m.end() for m in _HEADER.finditer(text, 0, re_line.start())), default=0)
+    segments = (s.strip() for s in _LINE_OR_GAP.split(text[start : re_line.start()]))
+    return [s for s in segments if s and not any(ch.isdigit() for ch in s)]
+
+
+def _has_legal_form(segment: str) -> bool:
+    return any(_key(w) in _LEGAL_FORMS for w in segment.replace(".", " ").split())
+
+
+def requester_terms(text: str, common: frozenset[str] = frozenset()) -> frozenset[str]:
+    """Names of the people and company who asked for the ruling, as they may appear."""
+    terms: set[str] = set()
+    segments = _address_segments(text)
+    for index, segment in enumerate(segments):
+        # The first two lines are the addressee and the company; later digit-free lines
+        # are usually a city or a country, unless they carry a legal form.
+        if index < 2 or _has_legal_form(segment):
+            terms |= _name_terms(segment, common)
+    if dear := _DEAR.search(text):
+        terms |= _name_terms(dear.group(1), common, person=True)
+    for behalf in _BEHALF.finditer(text):
+        terms |= _name_terms(behalf.group(1), common)
+    return frozenset(terms)
+
+
+def common_words(
+    described: Iterable[tuple[str, frozenset[str]]], min_rulings: int = COMMON_WORD_RULINGS
+) -> frozenset[str]:
+    """Lowercase words found in the descriptions of at least `min_rulings` rulings, counting
+    a ruling only if the word is not part of that ruling's own requester terms."""
+    counts: Counter[str] = Counter()
+    for description, terms in described:
+        own = {_key(w) for term in terms for w in _WORD.findall(term)}
+        counts.update({_key(w) for w in _WORD.findall(description)} - own)
+    return frozenset(word for word, n in counts.items() if n >= min_rulings)
+
+
+def _pattern(term: str) -> re.Pattern[str]:
+    body = r"\s+".join(re.escape(part) for part in term.split())
+    return re.compile(rf"(?<!\w){body}(?!\w)", re.IGNORECASE)
+
+
+def redact(description: str, terms: frozenset[str]) -> str:
+    """Replace every term, longest first, case-insensitively and as whole words."""
+    for term in sorted(terms, key=lambda t: (-len(t), t)):
+        description = _pattern(term).sub(REDACTION, description)
+    return description
+
+
+def leftover_terms(description: str, terms: frozenset[str]) -> list[str]:
+    """Terms still present in the description. The publication gate requires none."""
+    return sorted(t for t in terms if _pattern(t).search(description))

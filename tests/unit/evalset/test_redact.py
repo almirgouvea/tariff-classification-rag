@@ -1,0 +1,106 @@
+import pytest
+
+from tariff_classifier.evalset.redact import (
+    REDACTION,
+    common_words,
+    leftover_terms,
+    redact,
+    requester_terms,
+)
+
+from .texts import ruling_text
+
+
+def test_terms_from_address_dear_and_behalf() -> None:
+    text = ruling_text() + " We write on behalf of Zenith Lamps LLC, who import it."
+    terms = requester_terms(text)
+    expected = {"Jane Roe", "Jane", "Roe", "Acme Widgets Inc.", "Acme Widgets", "Acme"}
+    expected |= {"Widgets", "Zenith Lamps LLC", "Zenith Lamps", "Zenith", "Lamps"}
+    assert expected <= terms
+    assert not any(any(ch.isdigit() for ch in t) for t in terms)
+    assert {"Ms", "Inc", "LLC", "Main", "Street", "Springfield"}.isdisjoint(terms)
+
+
+def test_generic_company_words_are_not_single_terms() -> None:
+    terms = requester_terms(ruling_text(company="Acme Electronics International Ltd."))
+    assert "Acme" in terms
+    assert "Electronics" not in terms and "International" not in terms
+
+
+def test_your_client_takes_the_named_client() -> None:
+    terms = requester_terms(ruling_text() + " on behalf of your client, Orion Gadgets Corp., you")
+    assert "Orion" in terms and "Gadgets" in terms
+    assert "your" not in terms and "client" not in terms
+
+
+def test_unnamed_client_adds_no_terms() -> None:
+    assert requester_terms(ruling_text() + " on behalf of your client.") == requester_terms(
+        ruling_text()
+    )
+
+
+def test_dear_line_without_honorific_and_sir_or_madam() -> None:
+    assert {"Kim", "Lee"} <= requester_terms(ruling_text(dear="Kim Min Lee"))
+    terms = requester_terms(ruling_text(dear="Sir or Madam"))
+    assert "Sir" not in terms and "Madam" not in terms
+
+
+def test_country_line_is_not_a_term() -> None:
+    text = ruling_text(street="100 Main Street", city="South Korea", company="Seoul 12 Bldg")
+    terms = requester_terms(text)
+    assert "Korea" not in terms and "South Korea" not in terms
+
+
+def test_company_line_with_no_person_line() -> None:
+    terms = requester_terms(ruling_text(addressee="Acme Widgets Inc.", company="Attn: Jane Roe"))
+    assert {"Acme", "Jane", "Roe"} <= terms
+
+
+def test_redact_case_insensitive_whole_word_and_possessive() -> None:  # Review Focus 2
+    out = redact("ACME makes the lamp; Acme's logo and Acmeville are printed.", frozenset({"Acme"}))
+    assert out == f"{REDACTION} makes the lamp; {REDACTION}'s logo and Acmeville are printed."
+
+
+def test_redact_longest_term_first() -> None:
+    out = redact("Sold by Acme Widgets Inc. today.", frozenset({"Acme", "Acme Widgets Inc."}))
+    assert out == f"Sold by {REDACTION} today."
+
+
+def test_brand_equal_to_requester_is_redacted() -> None:
+    terms = frozenset({"Acme Widgets", "Acme"})
+    out = redact("The Acme Widgets Lumo lamp is sold under the Acme brand.", terms)
+    assert "Acme" not in out and "Lumo" in out
+
+
+@pytest.mark.parametrize("sep", ["  ", "\r", "\r\n", "\r\r"])
+def test_terms_with_line_break_styles(sep: str) -> None:  # Review Focus 1
+    terms = requester_terms(ruling_text(sep=sep))
+    assert {"Roe", "Acme"} <= terms and "Springfield" not in terms
+
+
+def test_leftover_terms_is_the_gate() -> None:
+    assert leftover_terms("A lamp by roe.", frozenset({"Roe"})) == ["Roe"]
+    assert leftover_terms(f"A lamp by {REDACTION}.", frozenset({"Roe"})) == []
+
+
+def test_common_words_are_not_single_terms() -> None:
+    text = ruling_text(company="Bright Audio Inc.")
+    terms = requester_terms(text, common=frozenset({"audio"}))
+    assert {"Bright", "Bright Audio", "Bright Audio Inc."} <= terms
+    assert "Audio" not in terms
+
+
+def test_dear_surname_survives_the_common_word_filter() -> None:
+    terms = requester_terms(ruling_text(dear="Mr. Light"), common=frozenset({"light"}))
+    assert "Light" in terms
+
+
+def test_common_words_count_only_other_requesters() -> None:
+    pairs = [
+        ("An audio amplifier.", frozenset({"Zeta"})),
+        ("An audio cable.", frozenset()),
+        ("An audio speaker by Samsung.", frozenset({"Samsung"})),
+        ("A Samsung phone.", frozenset({"Samsung"})),
+    ]
+    common = common_words(pairs, min_rulings=3)
+    assert "audio" in common and "samsung" not in common and "cable" not in common

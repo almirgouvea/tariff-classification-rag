@@ -7,6 +7,8 @@ TWIN_THRESHOLD = 0.7
 SHINGLE_WORDS = 8
 MIN_WORDS = 30
 MAX_WORDS = 400
+# A word in the descriptions of this many other requesters' rulings is a product word.
+COMMON_WORD_RULINGS = 3
 # Rulings whose stage 1 data looked wrong on inspection; never used as cases.
 ANOMALIES = frozenset({"N350730", "N356072", "N356760"})
 # Out-of-scope cases come from chapters whose products look electrical: machines, instruments.
