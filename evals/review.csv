@@ -24,7 +24,8 @@ N350173,test,in_scope,8513,ok,,claude: ok; author: approved claude proposal
 N350199,test,in_scope,8515,ok,,claude: ok; author: approved claude proposal
 N350689,dev,in_scope,8515,ok,,claude: ok; author: approved claude proposal
 N357985,dev,in_scope,8516,ok,,claude: ok; author: approved claude proposal
-N345860,dev,in_scope,8517,ok,,claude: ok; author: approved claude proposal
+N345860,dev,in_scope,8517,drop,,claude: ok; author: approved claude proposal; final review: requester now recognised (one-line address); over the cap of 3
+N347241,dev,in_scope,8517,edit,N345860,claude: propose edit - removed the tariff term 'routing apparatus'; author: approved
 N351344,test,in_scope,8517,ok,,claude: ok; author: approved claude proposal
 N351474,dev,in_scope,8517,ok,,claude: ok; author: approved claude proposal
 N352297,dev,in_scope,8517,ok,,claude: ok; author: approved claude proposal
@@ -42,7 +43,8 @@ N366739,test,in_scope,8523,ok,,claude: ok; author: approved claude proposal
 N355496,dev,in_scope,8525,ok,,claude: ok; author: approved claude proposal
 N359763,test,in_scope,8525,ok,,claude: ok; author: approved claude proposal
 N359479,dev,in_scope,8526,ok,,claude: ok; author: approved claude proposal
-N361425,test,in_scope,8526,ok,,claude: ok; author: approved claude proposal
+N359480,test,in_scope,8526,ok,N361425,claude: ok; author: approved claude proposal
+N361425,test,in_scope,8526,drop,,claude: ok; author: approved claude proposal; final review: same requester as N366277 (dev) once glued names were read; one set per requester
 N358452,test,in_scope,8527,ok,,claude: ok; author: approved claude proposal
 N347999,test,in_scope,8528,ok,,claude: ok; author: approved claude proposal
 N348752,dev,in_scope,8528,ok,,claude: ok; author: approved claude proposal

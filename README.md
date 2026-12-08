@@ -76,9 +76,9 @@ Stage 2 holds out the questions the assistant is scored on, and the list of ruli
 uv run python -m tariff_classifier.evalset build   # select, draft, and publish once every case is reviewed
 ```
 
-- **What a case is.** The question is the paragraph in which CBP describes the product, cut before the first sign of its reasoning (a tariff code, a heading, a legal note, a reference to another ruling). Requester names are replaced with `[requester]` (12 of 110 cases); brand names stay, because a real user would include them. The expected answer is the ruling's tariff code.
+- **What a case is.** The question is the paragraph in which CBP describes the product, cut before the first sign of its reasoning (a tariff code, a heading, a legal note, a reference to another ruling). Requester names are replaced with `[requester]` (13 of 110 cases); brand names stay, because a real user would include them. The expected answer is the ruling's tariff code.
 - **Two sets.** [`evals/dev.jsonl`](evals/dev.jsonl) (55 cases) is used to compare and tune configurations. [`evals/test.jsonl`](evals/test.jsonl) (55 cases) is run only to report the configuration already chosen, so the reported number was not used to pick it.
-- **Out-of-scope cases.** Each set has 5 rulings classified in chapter 84 (machinery) or 90 (instruments), the chapters next to 85 where products also look electrical. Their expected answer is `null`: the assistant should abstain.
+- **Out-of-scope cases.** Each set has 5 rulings classified in chapter 84 (machinery) or 90 (instruments), the chapters whose products are most easily mistaken for chapter 85 ones. Their expected answer is `null`: the assistant should abstain.
 - **Selection.** Seeded (reproducible) and stratified by heading in proportion to the candidates, one case per group of near-duplicates. All cases from one requester go to the same set. The script writes [`evals/review.csv`](evals/review.csv); every case was then read before publishing. One was dropped because redaction removed a product word, and its replacement was edited to remove a tariff term that gave away the heading. `review.csv` records each decision.
 - **`index_support`.** Each in-scope case records how many kept rulings of its heading stay in the index (median 15). 30 cases have fewer than 5 and 5 have none: these measure what the assistant does with little evidence.
 
@@ -86,12 +86,12 @@ uv run python -m tariff_classifier.evalset build   # select, draft, and publish 
 | :---- | ----: | ----: |
 | Candidates: one product code, valid in today's schedule and in its year's, in force | 304 | 68 |
 | Description extracted cleanly (30–400 words, no reasoning) | 247 | 40 |
-| After the cap of 3 per requester | 169 | 39 |
+| After the cap of 3 per requester | 176 | 39 |
 | **Selected** (dev + test) | **50 + 50** | **5 + 5** |
 
 The 100 in-scope cases cover 33 headings, led by 8543 (23), 8544 (9), 8517 (7) and 8537 (7). One requester filed 57 of the 247 usable rulings, which is why the cap exists.
 
-**Index exclusions:** the 110 cases plus 8 near-duplicates of them, 118 rulings in all. Near-duplicates are rulings whose texts share at least 70% of their 8-word sequences (Jaccard similarity); CBP often issues nearly identical rulings for variants of one product. No collected ruling revokes or modifies a case.
+**Index exclusions:** the 110 cases plus 8 near-duplicates of them, 118 rulings in all. Near-duplicates are rulings whose sets of 8-word sequences have a Jaccard similarity of at least 0.7 (shared sequences divided by all distinct sequences of the two texts); CBP often issues nearly identical rulings for variants of one product. No collected ruling revokes or modifies a case.
 
 ## Architecture
 
@@ -212,8 +212,8 @@ Filled in as each stage is measured. Choices within a stage are compared on the 
 | The question is CBP's own product description, anonymized | Questions written by hand; the ruling's subject line | Real, detailed descriptions written before the answer. Cutting at the first sign of reasoning keeps the answer out |
 | Near-duplicates of a case are excluded from the index (Jaccard ≥ 0.7 over 8-word sequences) | Exclude only the case itself | CBP issues nearly identical rulings for product variants; a twin left in the index hands retrieval the answer |
 | Cited precedents stay in the index; revoking and modifying rulings are excluded | Exclude every ruling linked to a case | A precedent on a similar product is the evidence RAG should find in real use. A revocation or modification restates the answer for the same product |
-| Out-of-scope cases from chapters 84 and 90 | Unrelated products; no negative cases | Machinery and instruments sit next to chapter 85 and can look electrical, so abstention is tested where it is hard |
+| Out-of-scope cases from chapters 84 and 90 | Unrelated products; no negative cases | Machinery and instruments are easily mistaken for chapter 85 products, so abstention is tested where it is hard |
 | Seeded stratified selection, then a recorded human review | Random sample; hand-picked cases | Reproducible and proportional to the corpus. The review catches what the rules miss, and `review.csv` keeps each decision and replacement |
 | Rulings with several product codes, or codes missing from today's schedule, are not cases | Keep them | One case, one expected code. A code the schedule no longer has could not pass the check that accepts only existing codes |
-| At most 3 cases per requester; one requester's cases stay in one set | Pure proportional sampling | One requester filed 57 of the 247 usable rulings, so without a cap the sets would measure one company's product line. Keeping a requester in one set stops its near-identical products from linking dev to test |
+| At most 3 cases per requester; one requester's cases stay in one set | Pure proportional sampling | One requester filed 57 of the 247 usable rulings, so without a cap the sets would measure one company's product line. Keeping a requester in one set stops its near-identical products from linking dev to test. Requesters are linked by company-name words only, since shared first names would chain unrelated companies |
 | Name words used by 3 or more other requesters are kept, not redacted | Redact every word of the requester's name | Company names reuse product words (audio, cable, power); redacting them would damage the description |
