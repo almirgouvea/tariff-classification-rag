@@ -42,6 +42,7 @@ from tariff_classifier.evalset.redact import (
     leftover_terms,
     redact,
     requester_groups,
+    requester_keys,
     requester_terms,
 )
 from tariff_classifier.evalset.review import ReviewError, ReviewRow, read_review, review_bytes
@@ -95,6 +96,8 @@ def _eligible(candidates: Sequence[Candidate], texts: Mapping[str, str]) -> dict
         if number not in descriptions:
             continue
         terms = requester_terms(texts[number], common)
+        if not terms:  # fail closed: the publication gate would have nothing to check
+            continue
         redacted = redact(descriptions[number], terms)
         if description_problems(redacted) or leftover_terms(redacted, terms):
             continue
@@ -108,7 +111,13 @@ def _select_all(
     requesters: Mapping[str, frozenset[str]],
     existing: Sequence[ReviewRow],
     totals: Mapping[Kind, int],
+    texts: Mapping[str, str],
 ) -> list[ReviewRow]:
+    missing = sorted(r.ruling_number for r in existing if r.ruling_number not in texts)
+    if missing:
+        raise SelectionError(
+            f"raw text missing in data/raw/cross (run collect-rulings): {', '.join(missing)}"
+        )
     stray = sorted(
         r.ruling_number for r in existing if r.status != "drop" and r.ruling_number not in eligible
     )
@@ -192,18 +201,23 @@ def _build(paths: _Paths, totals: Mapping[Kind, int], requester_cap: int) -> int
         return 2
     manifest = read_manifest(paths.manifest)
     texts = _texts(RulingStore(paths.cross))
+    if not texts:
+        print(f"no ruling texts in {paths.cross}: run collect-rulings first", file=sys.stderr)
+        return 2
     candidates = in_scope_candidates(manifest) + out_of_scope_candidates(manifest)
     eligible = _eligible(candidates, texts)
     # Twins among the index (kept rulings) and among every candidate, out-of-scope included.
     compared = {r["ruling_number"] for r in manifest if r["kept"] == "true"} | set(eligible)
     groups = twin_groups({n: body_after_dear(t) for n, t in texts.items() if n in compared})
-    requesters = requester_groups({n: e.terms for n, e in eligible.items()})
+    requesters = requester_groups(
+        {n: requester_keys(texts[n], e.terms) for n, e in eligible.items()}
+    )
     pool = cap_per_requester(
         [e.candidate for e in eligible.values()], requesters, groups, requester_cap
     )
     eligible = {c.ruling_number: eligible[c.ruling_number] for c in pool}
     try:
-        rows = _select_all(eligible, groups, requesters, read_review(paths.review), totals)
+        rows = _select_all(eligible, groups, requesters, read_review(paths.review), totals, texts)
         write_atomic(paths.review, review_bytes(rows))
         _write_drafts(paths.drafts, rows, eligible, paths.edits)
         counts = Counter((r.kind, r.status) for r in rows)

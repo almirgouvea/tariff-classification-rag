@@ -6,6 +6,7 @@ from tariff_classifier.evalset.redact import (
     leftover_terms,
     redact,
     requester_groups,
+    requester_keys,
     requester_terms,
 )
 
@@ -128,3 +129,40 @@ def test_requester_groups_link_rulings_sharing_a_name_word() -> None:
     assert groups["N1"] == groups["N2"] == frozenset({"N1", "N2"})
     assert groups["N3"] == frozenset({"N3"})
     assert groups["N4"] == frozenset({"N4"}) and groups["N5"] == frozenset({"N5"})
+
+
+@pytest.mark.parametrize("sep", [" ", ""])
+def test_terms_from_one_line_and_glued_letters(sep: str) -> None:  # Review Focus 1
+    terms = requester_terms(ruling_text(sep=sep))
+    assert {"Roe", "Acme", "Widgets"} <= terms
+    assert {"Main", "Street", "Springfield"}.isdisjoint(terms)
+
+
+def test_glued_letter_brand_is_caught_by_the_gate() -> None:
+    terms = requester_terms(ruling_text(sep=""))
+    assert leftover_terms("The Acme lamp is white.", terms) == ["Acme"]
+
+
+def test_letter_without_any_name_has_no_terms() -> None:
+    text = ruling_text(addressee="", company="", street="", city="", dear="Sir or Madam")
+    assert requester_terms(text) == frozenset()
+
+
+@pytest.mark.parametrize("sep", ["  ", "\r\n", " ", ""])
+def test_requester_keys_are_company_words_not_person_names(sep: str) -> None:
+    text = ruling_text(addressee="Thomas Roe", dear="Mr. Roe", sep=sep)
+    keys = requester_keys(text, requester_terms(text))
+    assert {"Acme", "Widgets"} <= keys
+    assert {"Thomas", "Roe"}.isdisjoint(keys)
+
+
+def test_shared_first_name_does_not_link_requesters() -> None:
+    a = ruling_text(addressee="Thomas Roe", dear="Mr. Roe")
+    b = ruling_text(addressee="Thomas Lee", company="Zorbo Lamps LLC", dear="Mr. Lee")
+    keys = {n: requester_keys(t, requester_terms(t)) for n, t in (("N1", a), ("N2", b))}
+    assert requester_groups(keys)["N1"] == frozenset({"N1"})
+
+
+def test_associates_is_a_generic_company_word() -> None:
+    terms = requester_terms(ruling_text(company="Zorbo & Associates"))
+    assert "Zorbo" in terms and "Associates" not in terms

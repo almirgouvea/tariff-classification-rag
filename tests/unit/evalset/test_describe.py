@@ -144,3 +144,8 @@ def test_trailing_sentence_announcing_a_list_is_dropped() -> None:
 )
 def test_stops_at_legal_notes_and_views(marker: str) -> None:
     assert extract_description(ruling_text(reasoning=marker)) == CLEAN
+
+
+def test_body_after_dear_in_a_glued_letter() -> None:
+    body = body_after_dear(ruling_text(sep=""))
+    assert body.startswith("Dear Ms. Roe:") and "Main Street" not in body

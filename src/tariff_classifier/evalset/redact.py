@@ -64,6 +64,7 @@ _GENERIC_WORDS = frozenset(
         "technologies",
         "tech",
         "group",
+        "associates",
         "trading",
         "industries",
         "industrial",
@@ -137,8 +138,10 @@ _HEADER = re.compile(
     r"TARIFF NO\.?:[ \t]*(?:[\d.]+[ \t]*[;,]?[ \t]*)*|CATEGORY:[ \t]*\w+|CLA-2-\S+",
     re.IGNORECASE,
 )
-_RE_LINE = re.compile(r"\bRE:", re.IGNORECASE)
-_DEAR = re.compile(r"\bDear\s+([^:,\r\n]{1,80})[:,]")
+# No leading \b: some letters glue blocks together ("...JapanRE:", "...ChinaDear Mr. X:").
+_RE_LINE = re.compile(r"RE:|\b[Rr]e:")
+_DEAR = re.compile(r"(?<![A-Z])Dear\s+([^:,\r\n]{1,80})[:,]")
+_GLUED = re.compile(r"(?<=[a-z])(?=[A-Z])")
 _BEHALF = re.compile(r"\bon behalf of\s+(?:your\s+client,\s*)?([^,.;\r\n]{1,80})", re.IGNORECASE)
 
 
@@ -151,7 +154,7 @@ def _name_terms(name: str, common: frozenset[str], *, person: bool = False) -> s
     name = name.strip(" ,;:")
     words = _WORD.findall(name)
     distinctive = [w for w in words if _key(w) not in _STOP_WORDS]
-    if not distinctive:
+    if not any(len(w) >= _MIN_TERM_LETTERS for w in distinctive):  # e.g. "Sir or Madam"
         return set()
     singles = {
         w for w in distinctive if len(w) >= _MIN_TERM_LETTERS and (person or _key(w) not in common)
@@ -163,14 +166,26 @@ def _name_terms(name: str, common: frozenset[str], *, person: bool = False) -> s
     return {t for t in terms if len(t) >= _MIN_TERM_LETTERS}
 
 
-def _address_segments(text: str) -> list[str]:
-    """Digit-free lines between the letter header and "RE:" (street and zip lines dropped)."""
+def _address_block(text: str) -> str:
+    """The text between the letter header and "RE:"."""
     re_line = _RE_LINE.search(text)
     if re_line is None:
-        return []
+        return ""
     start = max((m.end() for m in _HEADER.finditer(text, 0, re_line.start())), default=0)
-    segments = (s.strip() for s in _LINE_OR_GAP.split(text[start : re_line.start()]))
+    return text[start : re_line.start()]
+
+
+def _address_segments(block: str) -> list[str]:
+    """Digit-free lines of the address block (street and zip lines dropped)."""
+    segments = (s.strip() for s in _LINE_OR_GAP.split(block))
     return [s for s in segments if s and not any(ch.isdigit() for ch in s)]
+
+
+def _block_name(block: str) -> str:
+    """The address block up to its first digit, with glued words split ("RoeAcme"). Used
+    when the address is one line, or has no separators at all."""
+    head = re.split(r"\d", block, maxsplit=1)[0]
+    return _GLUED.sub(" ", " ".join(head.split()))
 
 
 def _has_legal_form(segment: str) -> bool:
@@ -180,17 +195,44 @@ def _has_legal_form(segment: str) -> bool:
 def requester_terms(text: str, common: frozenset[str] = frozenset()) -> frozenset[str]:
     """Names of the people and company who asked for the ruling, as they may appear."""
     terms: set[str] = set()
-    segments = _address_segments(text)
-    for index, segment in enumerate(segments):
+    block = _address_block(text)
+    for index, segment in enumerate(_address_segments(block)):
         # The first two lines are the addressee and the company; later digit-free lines
         # are usually a city or a country, unless they carry a legal form.
         if index < 2 or _has_legal_form(segment):
             terms |= _name_terms(segment, common)
+    if not terms:
+        terms |= _name_terms(_block_name(block), common)
     if dear := _DEAR.search(text):
         terms |= _name_terms(dear.group(1), common, person=True)
     for behalf in _BEHALF.finditer(text):
         terms |= _name_terms(behalf.group(1), common)
     return frozenset(terms)
+
+
+def _person_words(text: str) -> set[str]:
+    """Lowercase words of the person the letter addresses: the "Dear" name, the address line
+    holding it (unless that line carries a legal form) and, in a one-line address block,
+    every word up to the surname."""
+    dear = _DEAR.search(text)
+    person = {_key(w) for w in _WORD.findall(dear.group(1))} if dear else set()
+    block = _address_block(text)
+    for segment in _address_segments(block)[:2]:
+        line = {_key(w) for w in _WORD.findall(segment)}
+        if line & person and not _has_legal_form(segment):
+            person |= line
+    words = [_key(w) for w in _WORD.findall(_block_name(block))]
+    hits = [i for i, w in enumerate(words) if w in person]
+    if hits:
+        person |= set(words[: hits[0] + 1])
+    return person
+
+
+def requester_keys(text: str, terms: frozenset[str]) -> frozenset[str]:
+    """The requester terms that name the company, not the person: what links rulings of one
+    requester. First names like "Thomas" would chain unrelated requesters."""
+    person = _person_words(text)
+    return frozenset(t for t in terms if " " not in t and _key(t) not in person)
 
 
 def common_words(

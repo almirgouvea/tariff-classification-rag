@@ -69,15 +69,22 @@ def _first_selection(
     quotas = largest_remainder(sizes, total)
     kinds = {c.ruling_number: c.kind for c in candidates}
     picked: list[tuple[str, str]] = []
+    used: set[frozenset[str]] = set()  # across strata: twins can sit in different headings
     for stratum, numbers in strata.items():
-        used: set[frozenset[str]] = set()
+        count = 0
         for number in numbers:
-            if len(used) == quotas[stratum]:
+            if count == quotas[stratum]:
                 break
             if _group(groups, number) in used:
                 continue
             used.add(_group(groups, number))
             picked.append((stratum, number))
+            count += 1
+        if count < quotas[stratum]:
+            raise SelectionError(
+                f"stratum {stratum} has {count} of {quotas[stratum]} cases: the rest are"
+                " twins of cases picked in other strata"
+            )
     # A requester's cases all go to one set, so near-duplicates never straddle dev and test.
     # A new requester goes to the smaller set (dev on ties), which keeps the split even.
     set_of: dict[frozenset[str], SetName] = {}
@@ -159,6 +166,15 @@ def select(
     requesters = requesters or {}
     if not existing:
         return _first_selection(candidates, groups, total, requesters)
+    sets_of: dict[frozenset[str], set[str]] = defaultdict(set)
+    for r in existing:
+        if r.status != "drop":
+            sets_of[_group(requesters, r.ruling_number)].add(r.set)
+    split = sorted(min(g) for g, sets in sets_of.items() if len(sets) > 1)
+    if split:
+        raise SelectionError(
+            f"requesters with active cases in both sets (drop one side): {', '.join(split)}"
+        )
     return _sorted([*existing, *_replacements(candidates, groups, existing, requesters)])
 
 

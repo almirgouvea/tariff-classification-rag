@@ -1,4 +1,5 @@
 import json
+import shutil
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
@@ -194,3 +195,48 @@ def test_out_of_scope_twins_are_never_both_cases(tmp_path: Path) -> None:
     assert code == 0
     numbers = {r.ruling_number for r in read_review(tree.evals / "review.csv")}
     assert not {"N300200", "N300201"} <= numbers
+
+
+def test_ruling_without_requester_terms_is_not_a_candidate(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    tree = _make_tree(tmp_path)
+    store = RulingStore(tree.data / "raw" / "cross")
+    text = ruling_text(
+        "N300100",
+        addressee="",
+        company="",
+        street="",
+        city="",
+        dear="Sir or Madam",
+        description=_description("N300100", "a vendor"),
+    )
+    store.write(
+        "N300100",
+        ruling_payload("N300100", tariffs="8504.40.9580", text=text),
+        fetched_at=NOW,
+        found_via="seed",
+        depth=0,
+    )
+    code = main(
+        ["build"], data_dir=tree.data, evals_dir=tree.evals, in_scope_total=12, out_of_scope_total=2
+    )
+    assert code == 1  # fail closed: the gate would have nothing to check
+    assert "only 11" in capsys.readouterr().err
+
+
+def test_empty_raw_cache_exits_2(tree: Tree, capsys: pytest.CaptureFixture[str]) -> None:
+    shutil.rmtree(tree.data / "raw" / "cross")
+    assert run(tree) == 2
+    assert "collect-rulings" in capsys.readouterr().err
+
+
+def test_reviewed_row_without_raw_text_asks_for_collection_not_drop(
+    tree: Tree, capsys: pytest.CaptureFixture[str]
+) -> None:
+    run(tree)
+    [first, *_] = read_review(tree.evals / "review.csv")
+    RulingStore(tree.data / "raw" / "cross").path(first.ruling_number).unlink()
+    assert run(tree) == 1
+    err = capsys.readouterr().err
+    assert first.ruling_number in err and "collect-rulings" in err and "drop" not in err

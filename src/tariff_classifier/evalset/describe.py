@@ -47,7 +47,7 @@ _END_ONLY = re.compile(
 _END_MARKERS = (*(pattern for pattern, _ in _HINTS), _END_ONLY)
 
 _SENTENCE_BREAK = re.compile(r"[.!?:]\s+")
-_DEAR = re.compile(r"\bDear\b")
+_DEAR = re.compile(r"(?<![A-Z])Dear\b")  # also glued: "...ChinaDear Mr. X:"
 
 
 def normalize_space(text: str) -> str:

@@ -137,3 +137,32 @@ def test_replacement_avoids_requesters_already_in_the_other_set() -> None:
     second = select(cands, singletons(numbers), 2, [dropped, other], requesters)
     [new] = [r for r in second if r.replaces]
     assert new.ruling_number == unused[-1]
+
+
+def test_twins_in_different_strata_are_never_both_picked() -> None:
+    cands = [cand("N300001", "8504"), cand("N300002", "8518"), cand("N300003", "8518")]
+    twins = frozenset({"N300001", "N300002"})
+    groups = {"N300001": twins, "N300002": twins, "N300003": frozenset({"N300003"})}
+    for _ in range(2):  # both stratum orders are seeded; check the outcome, not the order
+        rows = select(cands, groups, 2, [])
+        numbers = {r.ruling_number for r in rows}
+        assert len(rows) == 2 and not twins <= numbers
+
+
+def test_twins_across_strata_that_leave_a_stratum_short_raise() -> None:
+    cands = [cand("N300001", "8504"), cand("N300002", "8518")]
+    twins = frozenset({"N300001", "N300002"})
+    with pytest.raises(SelectionError):
+        select(cands, {"N300001": twins, "N300002": twins}, 2, [])
+
+
+def test_requester_with_active_cases_in_both_sets_raises() -> None:
+    numbers = [f"N3{i:05d}" for i in range(4)]
+    cands = [cand(n) for n in numbers]
+    rows = select(cands, singletons(numbers), 2, [])
+    sets = {r.set for r in rows}
+    assert sets == {"dev", "test"}
+    same = frozenset(r.ruling_number for r in rows)
+    requesters = {n: same if n in same else frozenset({n}) for n in numbers}
+    with pytest.raises(SelectionError, match="both sets"):
+        select(cands, singletons(numbers), 2, rows, requesters)
