@@ -2,6 +2,7 @@ import pytest
 
 from tariff_classifier.evalset.select import (
     SelectionError,
+    cap_per_requester,
     largest_remainder,
     select,
     stratum_order,
@@ -83,3 +84,20 @@ def test_exhausted_stratum_raises() -> None:  # Review Focus 5
 def test_total_above_available_groups_raises() -> None:
     with pytest.raises(SelectionError):
         select([cand("N300001")], singletons(["N300001"]), 2, [])
+
+
+def test_cap_per_requester_keeps_at_most_cap_twin_groups() -> None:
+    own = [cand(f"N3000{i:02d}", stratum="8518" if i % 2 else "8544") for i in range(10)]
+    others = [cand("N300100"), cand("N300101")]
+    cands = own + others
+    twins = singletons([c.ruling_number for c in cands])
+    twins["N300000"] = twins["N300002"] = frozenset({"N300000", "N300002"})
+    requesters = {c.ruling_number: frozenset(x.ruling_number for x in own) for c in own}
+    requesters |= singletons(["N300100", "N300101"])
+    kept = cap_per_requester(cands, requesters, twins, cap=3)
+    assert kept == cap_per_requester(list(reversed(cands)), requesters, twins, cap=3)
+    own_kept = [c for c in kept if c in own]
+    assert len({twins[c.ruling_number] for c in own_kept}) == 3
+    assert all(twins[c.ruling_number] <= {k.ruling_number for k in kept} for c in own_kept)
+    assert {"N300100", "N300101"} <= {c.ruling_number for c in kept}
+    assert kept == sorted(kept, key=lambda c: c.ruling_number)

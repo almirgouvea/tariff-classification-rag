@@ -133,3 +133,26 @@ def select(
     if not existing:
         return _first_selection(candidates, groups, total)
     return _sorted([*existing, *_replacements(candidates, groups, existing)])
+
+
+def cap_per_requester(
+    candidates: Sequence[Candidate],
+    requesters: Mapping[str, frozenset[str]],
+    groups: Mapping[str, frozenset[str]],
+    cap: int,
+) -> list[Candidate]:
+    """The candidates left after keeping, for each requester, only `cap` twin groups chosen
+    in a seeded order. Applied before quotas, so quotas and replacements respect the cap."""
+    by_requester: dict[frozenset[str], list[str]] = defaultdict(list)
+    for c in candidates:
+        by_requester[_group(requesters, c.ruling_number)].append(c.ruling_number)
+    kept: set[str] = set()
+    for requester, numbers in by_requester.items():
+        chosen: list[frozenset[str]] = []
+        for number in stratum_order(f"requester:{min(requester)}", numbers):
+            twin_group = _group(groups, number)
+            if twin_group not in chosen and len(chosen) < cap:
+                chosen.append(twin_group)
+            if twin_group in chosen:
+                kept.add(number)
+    return sorted((c for c in candidates if c.ruling_number in kept), key=lambda c: c.ruling_number)

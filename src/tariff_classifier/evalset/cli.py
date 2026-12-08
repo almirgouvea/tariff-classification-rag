@@ -14,7 +14,7 @@ from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 
-from tariff_classifier.evalset.config import IN_SCOPE_TOTAL, OUT_OF_SCOPE_TOTAL
+from tariff_classifier.evalset.config import IN_SCOPE_TOTAL, OUT_OF_SCOPE_TOTAL, REQUESTER_CAP
 from tariff_classifier.evalset.describe import (
     body_after_dear,
     description_problems,
@@ -41,10 +41,11 @@ from tariff_classifier.evalset.redact import (
     common_words,
     leftover_terms,
     redact,
+    requester_groups,
     requester_terms,
 )
 from tariff_classifier.evalset.review import ReviewError, ReviewRow, read_review, review_bytes
-from tariff_classifier.evalset.select import SelectionError, select
+from tariff_classifier.evalset.select import SelectionError, cap_per_requester, select
 from tariff_classifier.evalset.twins import twin_groups
 from tariff_classifier.sources._files import write_atomic
 from tariff_classifier.sources.cross import RulingStore
@@ -181,7 +182,7 @@ def _publish(
     write_atomic(paths.published["exclusions"], exclusions_bytes(pairs))
 
 
-def _build(paths: _Paths, totals: Mapping[Kind, int]) -> int:
+def _build(paths: _Paths, totals: Mapping[Kind, int], requester_cap: int) -> int:
     if not paths.manifest.exists():
         print(
             "data/manifest/rulings.csv is missing: run the stage 1 commands first", file=sys.stderr
@@ -193,6 +194,11 @@ def _build(paths: _Paths, totals: Mapping[Kind, int]) -> int:
     eligible = _eligible(candidates, texts)
     kept = {r["ruling_number"] for r in manifest if r["kept"] == "true"}
     groups = twin_groups({n: body_after_dear(t) for n, t in texts.items() if n in kept})
+    requesters = requester_groups({n: e.terms for n, e in eligible.items()})
+    pool = cap_per_requester(
+        [e.candidate for e in eligible.values()], requesters, groups, requester_cap
+    )
+    eligible = {c.ruling_number: eligible[c.ruling_number] for c in pool}
     try:
         rows = _select_all(eligible, groups, read_review(paths.review), totals)
         write_atomic(paths.review, review_bytes(rows))
@@ -222,10 +228,11 @@ def main(
     evals_dir: Path = Path("evals"),
     in_scope_total: int = IN_SCOPE_TOTAL,
     out_of_scope_total: int = OUT_OF_SCOPE_TOTAL,
+    requester_cap: int = REQUESTER_CAP,
 ) -> int:
     parser = argparse.ArgumentParser(prog="python -m tariff_classifier.evalset")
     commands = parser.add_subparsers(dest="command", required=True)
     commands.add_parser("build", help="select, draft for review, and publish when reviewed")
     parser.parse_args(argv)
     totals: dict[Kind, int] = {"in_scope": in_scope_total, "out_of_scope": out_of_scope_total}
-    return _build(_Paths(data_dir, evals_dir), totals)
+    return _build(_Paths(data_dir, evals_dir), totals, requester_cap)

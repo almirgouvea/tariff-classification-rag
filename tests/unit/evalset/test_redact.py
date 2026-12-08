@@ -5,6 +5,7 @@ from tariff_classifier.evalset.redact import (
     common_words,
     leftover_terms,
     redact,
+    requester_groups,
     requester_terms,
 )
 
@@ -112,3 +113,18 @@ def test_compound_name_matches_its_spaced_and_hyphenated_forms() -> None:
     out = redact(text, frozenset({"Lightspeed"}))
     assert out == f"Made by {REDACTION}{apostrophe}s team, or {REDACTION}, or {REDACTION}."
     assert leftover_terms("A Light Speed headset.", frozenset({"Lightspeed"})) == ["Lightspeed"]
+
+
+def test_requester_groups_link_rulings_sharing_a_name_word() -> None:
+    groups = requester_groups(
+        {
+            "N1": frozenset({"Zorbo Widgets", "Zorbo", "Widgets"}),
+            "N2": frozenset({"ZORBO"}),
+            "N3": frozenset({"Zenith"}),
+            "N4": frozenset({"Roe"}),
+            "N5": frozenset({"Roe"}),
+        }
+    )
+    assert groups["N1"] == groups["N2"] == frozenset({"N1", "N2"})
+    assert groups["N3"] == frozenset({"N3"})
+    assert groups["N4"] == frozenset({"N4"}) and groups["N5"] == frozenset({"N5"})

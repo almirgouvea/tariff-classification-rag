@@ -12,10 +12,10 @@ surname in the greeting is always a term.
 """
 
 import re
-from collections import Counter
-from collections.abc import Iterable
+from collections import Counter, defaultdict
+from collections.abc import Iterable, Mapping
 
-from tariff_classifier.evalset.config import COMMON_WORD_RULINGS
+from tariff_classifier.evalset.config import COMMON_WORD_RULINGS, REQUESTER_KEY_LETTERS
 
 REDACTION = "[requester]"
 
@@ -230,3 +230,30 @@ def redact(description: str, terms: frozenset[str]) -> str:
 def leftover_terms(description: str, terms: frozenset[str]) -> list[str]:
     """Terms still present in the description. The publication gate requires none."""
     return sorted(t for t in terms if _pattern(t).search(description))
+
+
+def requester_groups(
+    terms: Mapping[str, frozenset[str]], min_letters: int = REQUESTER_KEY_LETTERS
+) -> dict[str, frozenset[str]]:
+    """Each ruling mapped to every ruling linked to it by a shared one-word requester term of
+    at least `min_letters` letters (short words like "Roe" or "Kim" are too ambiguous)."""
+    by_word: dict[str, list[str]] = defaultdict(list)
+    for number in sorted(terms):
+        for term in terms[number]:
+            if " " not in term and len(term) >= min_letters:
+                by_word[term.lower()].append(number)
+    parent = {n: n for n in terms}
+
+    def root(n: str) -> str:
+        while parent[n] != n:
+            parent[n] = parent[parent[n]]
+            n = parent[n]
+        return n
+
+    for numbers in by_word.values():
+        for other in numbers[1:]:
+            parent[root(other)] = root(numbers[0])
+    members: dict[str, set[str]] = defaultdict(set)
+    for n in terms:
+        members[root(n)].add(n)
+    return {n: frozenset(members[root(n)]) for n in terms}

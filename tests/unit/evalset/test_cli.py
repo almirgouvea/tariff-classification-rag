@@ -24,15 +24,25 @@ class Tree:
     evals: Path
 
 
-def _description(number: str) -> str:
+def _company(number: str) -> str:
+    """An invented one-word company name per ruling, e.g. N300101 -> Qdaabab."""
+    return "Q" + "".join("abcdefghij"[int(d)] for d in number[1:])
+
+
+def _description(number: str, company: str) -> str:
     words = " ".join(f"{number.lower()}w{j}" for j in range(40))
-    return f"The merchandise under consideration is a device sold by Acme with {words}."
+    return f"The merchandise under consideration is a device sold by {company} with {words}."
 
 
 def _add(
-    store: RulingStore, rows: list[dict[str, str]], number: str, code: str, **row: str
+    store: RulingStore,
+    rows: list[dict[str, str]],
+    number: str,
+    code: str,
+    company: str,
+    **row: str,
 ) -> None:
-    text = ruling_text(number, description=_description(number))
+    text = ruling_text(number, company=f"{company} Inc.", description=_description(number, company))
     store.write(
         number,
         ruling_payload(number, tariffs=code, text=text),
@@ -43,13 +53,19 @@ def _add(
     rows.append(manifest_row(ruling_number=number, tariffs=code, **row))
 
 
-@pytest.fixture
-def tree(tmp_path: Path) -> Tree:
+COMPANIES = [_company(f"N3001{i:02d}") for i in range(12)] + [
+    _company(f"N3002{i:02d}") for i in range(4)
+]
+
+
+def _make_tree(tmp_path: Path, shared_company: str | None = None) -> Tree:
     data, evals = tmp_path / "data", tmp_path / "evals"
     store = RulingStore(data / "raw" / "cross")
     rows: list[dict[str, str]] = []
     for i in range(12):
-        _add(store, rows, f"N3001{i:02d}", "8504.40.9580" if i < 6 else "8518.30.2000")
+        number = f"N3001{i:02d}"
+        code = "8504.40.9580" if i < 6 else "8518.30.2000"
+        _add(store, rows, number, code, shared_company or _company(number))
     oos = {
         "kept": "false",
         "exclusion_reason": "chapter",
@@ -57,9 +73,16 @@ def tree(tmp_path: Path) -> Tree:
         "codes_in_hts_ruling_year": "n/a",
     }
     for i in range(4):
-        _add(store, rows, f"N3002{i:02d}", "8471.30.0100" if i < 2 else "9031.80.8085", **oos)
+        number = f"N3002{i:02d}"
+        code = "8471.30.0100" if i < 2 else "9031.80.8085"
+        _add(store, rows, number, code, _company(number), **oos)
     write_rulings_csv(rows, data / "manifest" / "rulings.csv")
     return Tree(data, evals)
+
+
+@pytest.fixture
+def tree(tmp_path: Path) -> Tree:
+    return _make_tree(tmp_path)
 
 
 def run(tree: Tree) -> int:
@@ -85,7 +108,8 @@ def test_first_build_writes_review_and_drafts_but_does_not_publish(tree: Tree) -
     rows = read_review(tree.evals / "review.csv")
     assert len(rows) == 6 and {r.status for r in rows} == {"pending"}
     drafts = (tree.data / "raw" / "evalset" / "drafts.jsonl").read_text(encoding="utf-8")
-    assert len(drafts.splitlines()) == 6 and "[requester]" in drafts and "Acme" not in drafts
+    assert len(drafts.splitlines()) == 6 and "[requester]" in drafts
+    assert not any(company in drafts for company in COMPANIES)
     assert not any((tree.evals / p).exists() for p in PUBLISHED)
 
 
@@ -98,7 +122,8 @@ def test_build_publishes_when_all_reviewed_and_is_byte_stable(tree: Tree) -> Non
     assert run(tree) == 0
     assert first == {p: (tree.evals / p).read_bytes() for p in names}
     published = first["dev.jsonl"] + first["test.jsonl"]
-    assert b"Roe" not in published and b"Acme" not in published
+    assert b"Roe" not in published
+    assert not any(company.encode() in published for company in COMPANIES)
     assert published.count(b'"out_of_scope"') == 2
     cases = [json.loads(line) for line in published.decode().splitlines()]
     assert sum(c["set"] == "dev" for c in cases) == 3
@@ -116,7 +141,7 @@ def test_edit_files_are_used_and_missing_ones_fail(
     edits.mkdir(parents=True)
     for r in rows:
         (edits / f"{r.ruling_number}.txt").write_text(
-            _description(r.ruling_number).replace("Acme", "a vendor") + " Edited.\r\n"
+            _description(r.ruling_number, "a vendor") + " Edited.\r\n"
         )
     assert run(tree) == 0
     assert (tree.evals / "dev.jsonl").read_text(encoding="utf-8").count("Edited.") == 3
@@ -145,6 +170,12 @@ def test_reviewed_row_that_is_no_longer_a_candidate_fails(
     path.write_bytes(review_bytes([stray, *rows[1:]]))
     assert run(tree) == 1
     assert "N399999" in capsys.readouterr().err
+
+
+def test_requester_cap_limits_the_pool(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    shared = _make_tree(tmp_path, shared_company="Qzorbo")
+    assert run(shared) == 1  # 12 in-scope rulings, one requester, cap 3: 4 cases impossible
+    assert "only 3" in capsys.readouterr().err
 
 
 def test_missing_manifest_exits_2(tmp_path: Path) -> None:
