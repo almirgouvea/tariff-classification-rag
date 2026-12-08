@@ -4,7 +4,7 @@
 
 A RAG assistant that suggests the tariff classification of an imported product and **cites the customs rulings that support it**, so an analyst can check the answer before the goods ship.
 
-> **Status:** stage 1 of 12 (data collection) is done: 368 chapter 85 rulings collected. No retrieval or LLM code yet. See the [roadmap](#roadmap).
+> **Status:** stage 2 of 12 is done: 368 chapter 85 rulings collected, and 110 of them held out as dev and test cases. No retrieval or LLM code yet. See the [roadmap](#roadmap).
 
 ## The problem
 
@@ -68,13 +68,38 @@ uv run python -m tariff_classifier.sources coverage         # rebuild the manife
 
 Kept rulings concentrate where imports of electronics do: 8543 (other electrical apparatus, 71), 8544 (cables, 49), 8518 (audio, 46), 8507 (batteries, 24), 8537 (control panels, 22), 8517 (communication devices, 21) and 8536 (connectors and switches, 20). Headings with fewer than 5 kept rulings are flagged in the [coverage report](data/manifest/coverage.md); questions about them test abstention. Recent rulings rarely cite others within the date range, so almost every kept ruling came from the seeds. The corpus is larger than the 50–100 rulings first planned; which rulings go into the test set and the index is decided, with numbers, in stages 2 and 5.
 
+## Evaluation sets
+
+Stage 2 holds out the questions the assistant is scored on, and the list of rulings the search index must never contain.
+
+```bash
+uv run python -m tariff_classifier.evalset build   # select, draft, and publish once every case is reviewed
+```
+
+- **What a case is.** The question is the paragraph in which CBP describes the product, cut before the first sign of its reasoning (a tariff code, a heading, a legal note, a reference to another ruling). Requester names are replaced with `[requester]` (12 of 110 cases); brand names stay, because a real user would include them. The expected answer is the ruling's tariff code.
+- **Two sets.** [`evals/dev.jsonl`](evals/dev.jsonl) (55 cases) is used to compare and tune configurations. [`evals/test.jsonl`](evals/test.jsonl) (55 cases) is run only to report the configuration already chosen, so the reported number was not used to pick it.
+- **Out-of-scope cases.** Each set has 5 rulings classified in chapter 84 (machinery) or 90 (instruments), the chapters next to 85 where products also look electrical. Their expected answer is `null`: the assistant should abstain.
+- **Selection.** Seeded (reproducible) and stratified by heading in proportion to the candidates, one case per group of near-duplicates. All cases from one requester go to the same set. The script writes [`evals/review.csv`](evals/review.csv); every case was then read before publishing. One was dropped because redaction removed a product word, and its replacement was edited to remove a tariff term that gave away the heading. `review.csv` records each decision.
+- **`index_support`.** Each in-scope case records how many kept rulings of its heading stay in the index (median 15). 30 cases have fewer than 5 and 5 have none: these measure what the assistant does with little evidence.
+
+| Step | In scope (ch. 85) | Out of scope (ch. 84, 90) |
+| :---- | ----: | ----: |
+| Candidates: one product code, valid in today's schedule and in its year's, in force | 304 | 68 |
+| Description extracted cleanly (30–400 words, no reasoning) | 247 | 40 |
+| After the cap of 3 per requester | 169 | 39 |
+| **Selected** (dev + test) | **50 + 50** | **5 + 5** |
+
+The 100 in-scope cases cover 33 headings, led by 8543 (23), 8544 (9), 8517 (7) and 8537 (7). One requester filed 57 of the 247 usable rulings, which is why the cap exists.
+
+**Index exclusions:** the 110 cases plus 8 near-duplicates of them, 118 rulings in all. Near-duplicates are rulings whose texts share at least 70% of their 8-word sequences (Jaccard similarity); CBP often issues nearly identical rulings for variants of one product. No collected ruling revokes or modifies a case.
+
 ## Architecture
 
 ```mermaid
 flowchart LR
     subgraph Offline["Offline (stages 1, 2 and 5)"]
         RAW["data/raw<br/>CROSS rulings + HTS"] --> ING["ingestion<br/>parse → chunk → embed"]
-        TEST["evals/test_cases.jsonl"] -. "excluded IDs" .-> ING
+        TEST["evals/index_exclusions.csv"] -. "excluded IDs" .-> ING
     end
 
     ING --> DB[("Postgres + pgvector<br/>chunks, embeddings,<br/>full-text index")]
@@ -97,16 +122,17 @@ flowchart LR
 | Component | Does | Does not |
 | :---- | :---- | :---- |
 | `domain` | Problem types (`HTSCode`, rulings, results) and own interfaces (`TariffLookup`, `RulingRepository`) | Import database, HTTP or LLM code |
-| `ingestion` | Parse, chunk, embed and store documents. **Refuses any ruling in the test set** | Answer questions |
+| `ingestion` | Parse, chunk, embed and store documents. **Refuses any ruling in `evals/index_exclusions.csv`** | Answer questions |
 | `retrieval` | Search (vector, then hybrid + reranking) as a LangChain `BaseRetriever` | Generate answers |
 | `rag` | The use case: retrieve → prompt → LLM → validate output → attach citations and disclaimer | Know which database is behind retrieval |
 | `agent` (stage 9) | Tool-using agent | — |
 | `api` (stage 8) | HTTP, input validation, error responses | Hold business rules |
+| `evalset` | Build the dev and test sets from the collected rulings | Score anything |
 | `evals/` | Run the real model against ground truth and compute metrics | Run on every pull request |
 
 **Chain first, agent later:** classification always follows the same steps (search, decide, cite), so it is a fixed chain. An agent is added in stage 9 and kept only if it measurably beats the chain.
 
-**Leakage guard:** test rulings never enter the search index, and neither do rulings that cite, modify or revoke them, since those repeat the correct answer.
+**Leakage guard:** rulings in the dev or test set never enter the search index, and neither do their near-duplicates or rulings that revoke or modify them, since those repeat the correct answer. Cited precedents stay: a ruling on a similar product is the evidence the assistant should find. The list is [`evals/index_exclusions.csv`](evals/index_exclusions.csv).
 
 ## Quickstart
 
@@ -130,7 +156,7 @@ Each stage ends with something working. No improvement is accepted without a num
 | :---- | :---- | :---- |
 | 0 ✅ | Product definition, architecture, repository skeleton and CI | — |
 | 1 ✅ | Download chapter rulings and the HTS, recording source and date of each file | Collection funnel, coverage per heading |
-| 2 | Hold out the test set (~20 rulings: description → correct code) | — |
+| 2 ✅ | Hold out dev and test sets (50 + 50 rulings, plus 10 out-of-scope cases) | Candidate funnel, cases per heading |
 | 3 | Evaluation script | Accuracy at 4, 6 and 8 digits |
 | 4 | **Baseline:** LLM only, no retrieval, via LangChain, traced in Langfuse | Baseline, cost, latency |
 | 5 | Ingestion pipeline: extract, split by document structure, embed | — |
@@ -144,7 +170,7 @@ Each stage ends with something working. No improvement is accepted without a num
 
 ## Results
 
-Filled in as each stage is measured.
+Filled in as each stage is measured. Choices within a stage are compared on the dev set; each row reports the test set once.
 
 | Version | Acc. 4-digit | Acc. 6-digit | Acc. 8-digit | Correct citation | Abstention rate | Cost / question | Latency / question |
 | :---- | :----: | :----: | :----: | :----: | :----: | :----: | :----: |
@@ -182,3 +208,12 @@ Filled in as each stage is measured.
 | HTS JSON API and yearly basic editions | The PDF schedule | Structured (code, indent, rates) and identifies its revision; parsing a PDF is fragile |
 | httpx | requests, urllib | Typed, explicit timeouts, and `MockTransport` to test without the network |
 | 1 request per second, exponential backoff, generic User-Agent | No limit | It is a public server; being polite is a requirement. The User-Agent identifies the project without personal data |
+| Separate dev (55) and test (55) sets | One test set | Choosing chunking, embeddings and prompts on the cases that report the result would overfit them. The test set only reports a configuration already chosen |
+| The question is CBP's own product description, anonymized | Questions written by hand; the ruling's subject line | Real, detailed descriptions written before the answer. Cutting at the first sign of reasoning keeps the answer out |
+| Near-duplicates of a case are excluded from the index (Jaccard ≥ 0.7 over 8-word sequences) | Exclude only the case itself | CBP issues nearly identical rulings for product variants; a twin left in the index hands retrieval the answer |
+| Cited precedents stay in the index; revoking and modifying rulings are excluded | Exclude every ruling linked to a case | A precedent on a similar product is the evidence RAG should find in real use. A revocation or modification restates the answer for the same product |
+| Out-of-scope cases from chapters 84 and 90 | Unrelated products; no negative cases | Machinery and instruments sit next to chapter 85 and can look electrical, so abstention is tested where it is hard |
+| Seeded stratified selection, then a recorded human review | Random sample; hand-picked cases | Reproducible and proportional to the corpus. The review catches what the rules miss, and `review.csv` keeps each decision and replacement |
+| Rulings with several product codes, or codes missing from today's schedule, are not cases | Keep them | One case, one expected code. A code the schedule no longer has could not pass the check that accepts only existing codes |
+| At most 3 cases per requester; one requester's cases stay in one set | Pure proportional sampling | One requester filed 57 of the 247 usable rulings, so without a cap the sets would measure one company's product line. Keeping a requester in one set stops its near-identical products from linking dev to test |
+| Name words used by 3 or more other requesters are kept, not redacted | Redact every word of the requester's name | Company names reuse product words (audio, cable, power); redacting them would damage the description |
