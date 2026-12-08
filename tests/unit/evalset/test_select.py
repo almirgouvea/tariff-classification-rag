@@ -1,0 +1,85 @@
+import pytest
+
+from tariff_classifier.evalset.select import (
+    SelectionError,
+    largest_remainder,
+    select,
+    stratum_order,
+)
+
+from .cands import cand, singletons
+
+
+def test_largest_remainder_sums_to_total_and_breaks_ties_by_name() -> None:
+    assert largest_remainder({"a": 1, "b": 1, "c": 1}, 2) == {"a": 1, "b": 1, "c": 0}
+    q = largest_remainder({"8543": 61, "8518": 45, "8501": 7}, 10)
+    assert sum(q.values()) == 10 and q["8543"] >= q["8518"] >= q["8501"]
+    assert largest_remainder({}, 0) == {}
+
+
+def test_stratum_order_is_seeded_and_independent_of_input_order() -> None:
+    numbers = [f"N3{i:05d}" for i in range(20)]
+    assert stratum_order("8504", numbers) == stratum_order("8504", list(reversed(numbers)))
+    assert stratum_order("8504", numbers) != sorted(numbers)
+    assert stratum_order("8504", numbers) != stratum_order("8518", numbers)
+
+
+def test_first_selection_is_deterministic_balanced_and_one_per_group() -> None:
+    cands = [cand(f"N3{i:05d}", stratum="8504" if i % 2 else "8518") for i in range(40)]
+    groups = singletons([c.ruling_number for c in cands])
+    groups["N300001"] = groups["N300003"] = frozenset({"N300001", "N300003"})
+    first = select(cands, groups, 10, [])
+    assert first == select(cands, groups, 10, [])
+    assert len(first) == 10 and sum(r.set == "dev" for r in first) == 5
+    assert all(r.status == "pending" and r.replaces == "" for r in first)
+    assert not {"N300001", "N300003"} <= {r.ruling_number for r in first}
+
+
+def test_odd_quotas_still_split_evenly_across_strata() -> None:
+    cands = [cand(f"N30{s}{i:03d}", stratum=s) for s in ("8501", "8504") for i in range(5)]
+    rows = select(cands, singletons([c.ruling_number for c in cands]), 6, [])
+    assert sum(r.set == "dev" for r in rows) == 3
+
+
+def test_drop_is_replaced_in_same_stratum_and_set_without_moving_others() -> None:
+    cands = [cand(f"N3{i:05d}") for i in range(10)]
+    groups = singletons([c.ruling_number for c in cands])
+    first = select(cands, groups, 4, [])
+    dropped = first[0].model_copy(update={"status": "drop", "note": "reasoning leaked"})
+    second = select(cands, groups, 4, [dropped, *first[1:]])
+    new = [r for r in second if r.replaces == dropped.ruling_number]
+    assert len(new) == 1 and new[0].set == dropped.set and new[0].status == "pending"
+    assert new[0].ruling_number not in {r.ruling_number for r in first}
+    kept = {(r.ruling_number, r.set, r.status) for r in first[1:]}
+    assert kept <= {(r.ruling_number, r.set, r.status) for r in second}
+    assert dropped in second
+    assert select(cands, groups, 4, second) == second
+
+
+def test_replacement_skips_twins_of_active_cases() -> None:
+    cands = [cand(f"N3{i:05d}") for i in range(6)]
+    groups = singletons([c.ruling_number for c in cands])
+    first = select(cands, groups, 2, [])
+    active = first[1].ruling_number
+    chosen = {r.ruling_number for r in first}
+    others = [c.ruling_number for c in cands if c.ruling_number not in chosen]
+    twins = frozenset({active, *others[:3]})
+    for n in twins:
+        groups[n] = twins
+    dropped = first[0].model_copy(update={"status": "drop"})
+    second = select(cands, groups, 2, [dropped, first[1]])
+    [new] = [r for r in second if r.replaces]
+    assert new.ruling_number == others[3]
+
+
+def test_exhausted_stratum_raises() -> None:  # Review Focus 5
+    cands = [cand("N300001", stratum="8541")]
+    first = select(cands, singletons(["N300001"]), 1, [])
+    dropped = first[0].model_copy(update={"status": "drop"})
+    with pytest.raises(SelectionError, match="8541"):
+        select(cands, singletons(["N300001"]), 1, [dropped])
+
+
+def test_total_above_available_groups_raises() -> None:
+    with pytest.raises(SelectionError):
+        select([cand("N300001")], singletons(["N300001"]), 2, [])
