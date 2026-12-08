@@ -205,8 +205,18 @@ def common_words(
     return frozenset(word for word, n in counts.items() if n >= min_rulings)
 
 
+_SPLITTABLE_LETTERS = 6
+
+
+def _word_pattern(word: str) -> str:
+    """A long word also matches with a space or hyphen inside: "Lightspeed", "Light Speed"."""
+    if len(word) < _SPLITTABLE_LETTERS or not word.isalpha():
+        return re.escape(word)
+    return r"[\s-]?".join(re.escape(ch) for ch in word)
+
+
 def _pattern(term: str) -> re.Pattern[str]:
-    body = r"\s+".join(re.escape(part) for part in term.split())
+    body = r"\s+".join(_word_pattern(part) for part in term.split())
     return re.compile(rf"(?<!\w){body}(?!\w)", re.IGNORECASE)
 
 

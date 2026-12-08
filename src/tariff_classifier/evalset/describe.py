@@ -29,11 +29,13 @@ _HINTS: tuple[tuple[re.Pattern[str], str], ...] = (
     (re.compile(r"\bGRIs?\b|\bGeneral Rules? of Interpretation\b", _FLAGS), "mentions the GRI"),
     (re.compile(r"\bExplanatory Notes?\b", _FLAGS), "mentions the Explanatory Notes"),
     (re.compile(r"classif", _FLAGS), "talks about classification"),
+    (re.compile(r"\b(?:NY|HQ)\s+[A-Z]?\d{5,6}\b|\b[NH]\d{6}\b"), "cites a ruling"),
 )
 _END_ONLY = re.compile(
     r"\byou (?:suggest|suggested|propose|proposed)\b"
     r"|\bthe rate of duty\b|\bduty rates are provided\b"
-    r"|\bthis ruling is being issued\b|\bsincerely\b",
+    r"|\bthis ruling is being issued\b|\bsincerely\b"
+    r"|\bit is the opinion of this office\b|\bessential character\b",
     _FLAGS,
 )
 _END_MARKERS = (*(pattern for pattern, _ in _HINTS), _END_ONLY)
@@ -80,6 +82,9 @@ def extract_description(text: str) -> str | None:
     ends = [m.start() for p in _END_MARKERS if (m := p.search(body, start))]
     end = _sentence_start(body, min(ends), start) if ends else len(body)
     description = body[start:end].strip()
+    # A last sentence announcing a list ("... is the following:") lost its list at the cut.
+    while description.endswith(":"):
+        description = description[: _sentence_start(description, len(description) - 1, 0)].strip()
     return description or None
 
 

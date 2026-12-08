@@ -110,3 +110,24 @@ def test_body_after_dear() -> None:
     body = body_after_dear(ruling_text(sep="\r"))
     assert body.startswith("Dear Ms. Roe:") and "Main Street" not in body
     assert body_after_dear("no greeting\r\rhere") == "no greeting here"
+
+
+@pytest.mark.parametrize(
+    "marker",
+    [
+        "It is the opinion of this office that the remote imparts it.",
+        "The remote controls impart the essential character of the set.",
+    ],
+)
+def test_stops_at_cbp_opinion(marker: str) -> None:
+    assert extract_description(ruling_text(reasoning=marker)) == CLEAN
+
+
+def test_ruling_reference_is_a_problem() -> None:
+    assert description_problems(f"{CLEAN} It was the subject of NY N306009.")
+    assert description_problems(f"{CLEAN} See HQ H301234.")
+
+
+def test_trailing_sentence_announcing_a_list_is_dropped() -> None:
+    desc = DEFAULT_DESCRIPTION + " Your procedure for producing it is the following:"
+    assert extract_description(ruling_text(description=desc)) == CLEAN

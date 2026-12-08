@@ -104,3 +104,11 @@ def test_common_words_count_only_other_requesters() -> None:
     ]
     common = common_words(pairs, min_rulings=3)
     assert "audio" in common and "samsung" not in common and "cable" not in common
+
+
+def test_compound_name_matches_its_spaced_and_hyphenated_forms() -> None:
+    apostrophe = chr(0x2019)  # CBP letters use the typographic apostrophe
+    text = f"Made by Light Speed{apostrophe}s team, or Light-Speed, or LIGHTSPEED."
+    out = redact(text, frozenset({"Lightspeed"}))
+    assert out == f"Made by {REDACTION}{apostrophe}s team, or {REDACTION}, or {REDACTION}."
+    assert leftover_terms("A Light Speed headset.", frozenset({"Lightspeed"})) == ["Lightspeed"]
