@@ -16,10 +16,11 @@ Customs classification assistant: given a product description, it suggests the U
 2. **No secrets in the repository.** No API keys, tokens or passwords in code, tests, fixtures, notebooks or docs. Configuration comes from environment variables (`.env`, which is gitignored). `.env.example` holds variable names and local-only placeholder values.
 3. **No personal data** in code, docs, commits or test data.
 4. **English** for README, code, identifiers, comments and commit messages. The repository is public.
-5. **No evaluation leakage.** Rulings in the test set never enter the search index, and neither do rulings that cite, modify or revoke them.
+5. **No evaluation leakage.** Rulings in the dev or test set never enter the search index, and neither do their near-duplicates (`evals/index_exclusions.csv`) or rulings that revoke or modify them. Cited precedents stay in the index.
 6. **Every LLM provider call is mocked in `tests/`.** Real-model runs belong in `evals/`.
 7. **Secrets never reach logs or errors.** Keys are `SecretStr`; the database URL is `repr=False`; connection errors never include libpq's message, because it can echo part of the URL. Every new error path that touches configuration gets a test asserting that no secret appears in the full traceback.
 8. **Polite, authorized data collection.** Never bypass reCAPTCHA, call CROSS search/export/bulk endpoints, or enumerate ruling numbers. The only CROSS call is `GET /api/ruling/{number}`, at most 1 request per second (retries included), with the generic User-Agent in `sources/http.py`. Raw ruling text stays in `data/raw/` (gitignored) because rulings name requesters; committed manifests hold numbers, dates, codes and links only.
+9. **The test set never chooses a configuration.** Compare and tune on `evals/dev.jsonl`; run `evals/test.jsonl` only to report a configuration already chosen.
 
 ## Security rules for upcoming stages
 
@@ -49,6 +50,7 @@ uv run pytest -m integration     # integration tests; skip locally without a DB,
 uv run python -m tariff_classifier.sources fetch-hts        # HTS ch. 85 + basic editions (network)
 uv run python -m tariff_classifier.sources collect-rulings  # seeds in data/raw/cross_search + citations (network)
 uv run python -m tariff_classifier.sources coverage         # rebuild data/manifest from disk only
+uv run python -m tariff_classifier.evalset build            # select, draft and publish the dev/test sets (reads data/raw)
 ```
 
 ## Architecture
@@ -64,6 +66,7 @@ Package `src/tariff_classifier/`:
 | `agent/` | Tool-using agent (stage 9) | — |
 | `api/` | FastAPI layer (stage 8) | Hold business rules |
 | `sources/` | Network adapters for CBP CROSS and USITC HTS, the citation-following collector, the manifest and coverage report. Tests use `httpx.MockTransport`, never the network | Be imported by `rag/` or `retrieval/` at query time |
+| `evalset/` | Offline: select, draft, redact and publish the dev and test sets and `evals/index_exclusions.csv` from the manifest and raw rulings; `evals/review.csv` holds the author's review | Be imported by `rag/` or `retrieval/` |
 | `config.py` | `Settings` from environment (`pydantic-settings`, keys as `SecretStr`) | — |
 | `db.py` | Connection and `check_health` | — |
 
@@ -73,11 +76,11 @@ Model and retrieval use LangChain's interfaces (`BaseChatModel`, `BaseRetriever`
 
 - Test first: write the failing test, watch it fail, then implement.
 - Small commits, work on a branch, merge by pull request with CI green.
-- No improvement without a number: every RAG change is measured against the baseline on the same test set and recorded in the README results table.
+- No improvement without a number: every RAG change is measured against the baseline on the same dev set (the test set only reports, rule 9) and recorded in the README results table.
 - Every new design choice gets a row in the README "Design decisions" table (decision, alternatives, why).
 - Add a dependency only in the change that uses it.
 - Design docs and plans live in `docs/superpowers/` (written in Portuguese for the author). This folder is gitignored and never published.
 
 ## Current stage
 
-Stages 0 (foundation) and 1 (data collection) are done. Stage 1 committed `data/manifest/` (rulings.csv, hts.json, coverage.md); raw files stay local. The corpus has 368 kept NY chapter 85 rulings from 2025 on, concentrated in 8543, 8544, 8518, 8507, 8537, 8517 and 8536. Next: stage 2, holding out the test set and settling the leakage rule. Stage 2 revisits the current wording that excludes rulings which *cite* a test ruling: a cited precedent on a similar product is legitimate evidence, while revocations and modifications repeat the answer. The manifest keeps every relation so the rule can be decided with data.
+Stages 0 (foundation), 1 (data collection) and 2 (evaluation sets) are done. Stage 1 committed `data/manifest/` (rulings.csv, hts.json, coverage.md); raw files stay local. The corpus has 368 kept NY chapter 85 rulings from 2025 on. Stage 2 published `evals/dev.jsonl` and `evals/test.jsonl` (50 in-scope chapter 85 cases and 5 out-of-scope cases from chapters 84/90 each, expected code `null` for out-of-scope) and `evals/index_exclusions.csv` (118 rulings), and settled rule 5: cited precedents stay in the index. Next: stage 3, the scoring script (accuracy at 4, 6 and 8 digits, abstention), run on the dev set.
