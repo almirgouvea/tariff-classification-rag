@@ -40,9 +40,11 @@ def _add(
     number: str,
     code: str,
     company: str,
+    twin_of: str | None = None,
     **row: str,
 ) -> None:
-    text = ruling_text(number, company=f"{company} Inc.", description=_description(number, company))
+    description = _description(twin_of or number, company)
+    text = ruling_text(number, company=f"{company} Inc.", description=description)
     store.write(
         number,
         ruling_payload(number, tariffs=code, text=text),
@@ -58,7 +60,7 @@ COMPANIES = [_company(f"N3001{i:02d}") for i in range(12)] + [
 ]
 
 
-def _make_tree(tmp_path: Path, shared_company: str | None = None) -> Tree:
+def _make_tree(tmp_path: Path, shared_company: str | None = None, oos_twins: bool = False) -> Tree:
     data, evals = tmp_path / "data", tmp_path / "evals"
     store = RulingStore(data / "raw" / "cross")
     rows: list[dict[str, str]] = []
@@ -75,7 +77,9 @@ def _make_tree(tmp_path: Path, shared_company: str | None = None) -> Tree:
     for i in range(4):
         number = f"N3002{i:02d}"
         code = "8471.30.0100" if i < 2 else "9031.80.8085"
-        _add(store, rows, number, code, _company(number), **oos)
+        twin = "N300200" if oos_twins and number == "N300201" else None
+        company = _company(twin or number)
+        _add(store, rows, number, code, company, twin, **oos)
     write_rulings_csv(rows, data / "manifest" / "rulings.csv")
     return Tree(data, evals)
 
@@ -180,3 +184,13 @@ def test_requester_cap_limits_the_pool(tmp_path: Path, capsys: pytest.CaptureFix
 
 def test_missing_manifest_exits_2(tmp_path: Path) -> None:
     assert main(["build"], data_dir=tmp_path / "data", evals_dir=tmp_path / "evals") == 2
+
+
+def test_out_of_scope_twins_are_never_both_cases(tmp_path: Path) -> None:
+    tree = _make_tree(tmp_path, oos_twins=True)
+    code = main(
+        ["build"], data_dir=tree.data, evals_dir=tree.evals, in_scope_total=4, out_of_scope_total=3
+    )
+    assert code == 0
+    numbers = {r.ruling_number for r in read_review(tree.evals / "review.csv")}
+    assert not {"N300200", "N300201"} <= numbers

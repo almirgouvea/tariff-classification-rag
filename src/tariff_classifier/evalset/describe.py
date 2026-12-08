@@ -30,12 +30,18 @@ _HINTS: tuple[tuple[re.Pattern[str], str], ...] = (
     (re.compile(r"\bExplanatory Notes?\b", _FLAGS), "mentions the Explanatory Notes"),
     (re.compile(r"classif", _FLAGS), "talks about classification"),
     (re.compile(r"\b(?:NY|HQ)\s+[A-Z]?\d{5,6}\b|\b[NH]\d{6}\b"), "cites a ruling"),
+    (
+        re.compile(r"\bNotes? \d+(?:\s*\([a-z]\))? to (?:Section|Chapter)\b|\bSection [XVI]+\b"),
+        "cites a legal note",
+    ),
 )
 _END_ONLY = re.compile(
     r"\byou (?:suggest|suggested|propose|proposed)\b"
     r"|\bthe rate of duty\b|\bduty rates are provided\b"
     r"|\bthis ruling is being issued\b|\bsincerely\b"
-    r"|\bit is the opinion of this office\b|\bessential character\b",
+    r"|\bit is the opinion of this office\b|\bessential character\b"
+    r"|\bit is (?:our|the) (?:view|opinion)\b|\bin our (?:view|opinion)\b"
+    r"|\bintegral, constituent\b|\bfunctional unit\b",
     _FLAGS,
 )
 _END_MARKERS = (*(pattern for pattern, _ in _HINTS), _END_ONLY)

@@ -101,3 +101,39 @@ def test_cap_per_requester_keeps_at_most_cap_twin_groups() -> None:
     assert all(twins[c.ruling_number] <= {k.ruling_number for k in kept} for c in own_kept)
     assert {"N300100", "N300101"} <= {c.ruling_number for c in kept}
     assert kept == sorted(kept, key=lambda c: c.ruling_number)
+
+
+def _pairs(numbers: list[str]) -> dict[str, frozenset[str]]:
+    """Requesters of two rulings each, in order."""
+    out: dict[str, frozenset[str]] = {}
+    for i in range(0, len(numbers), 2):
+        pair = frozenset(numbers[i : i + 2])
+        out |= dict.fromkeys(pair, pair)
+    return out
+
+
+def test_a_requesters_cases_share_one_set() -> None:
+    numbers = [f"N3{i:05d}" for i in range(12)]
+    cands = [cand(n, stratum="8504" if i < 6 else "8518") for i, n in enumerate(numbers)]
+    requesters = _pairs(numbers)
+    rows = select(cands, singletons(numbers), 8, [], requesters)
+    sets: dict[frozenset[str], set[str]] = {}
+    for r in rows:
+        sets.setdefault(requesters[r.ruling_number], set()).add(r.set)
+    assert all(len(s) == 1 for s in sets.values())
+    assert abs(sum(r.set == "dev" for r in rows) - 4) <= 1
+
+
+def test_replacement_avoids_requesters_already_in_the_other_set() -> None:
+    numbers = [f"N3{i:05d}" for i in range(6)]
+    cands = [cand(n) for n in numbers]
+    first = select(cands, singletons(numbers), 2, [])
+    dropped = first[0].model_copy(update={"status": "drop"})
+    other = first[1]
+    unused = [n for n in numbers if n not in {r.ruling_number for r in first}]
+    # every unused ruling but one shares the requester of the case in the other set
+    shared = frozenset({other.ruling_number, *unused[:-1]})
+    requesters = singletons(numbers) | dict.fromkeys(shared, shared)
+    second = select(cands, singletons(numbers), 2, [dropped, other], requesters)
+    [new] = [r for r in second if r.replaces]
+    assert new.ruling_number == unused[-1]

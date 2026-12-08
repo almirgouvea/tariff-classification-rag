@@ -131,3 +131,16 @@ def test_ruling_reference_is_a_problem() -> None:
 def test_trailing_sentence_announcing_a_list_is_dropped() -> None:
     desc = DEFAULT_DESCRIPTION + " Your procedure for producing it is the following:"
     assert extract_description(ruling_text(description=desc)) == CLEAN
+
+
+@pytest.mark.parametrize(
+    "marker",
+    [
+        "As provided by Note 4 to Section XVI, these units are one.",
+        "Based upon the information provided, it is our view that they are parts.",
+        "Both are integral, constituent, or component parts of the scope.",
+        "The three units would be considered a functional unit.",
+    ],
+)
+def test_stops_at_legal_notes_and_views(marker: str) -> None:
+    assert extract_description(ruling_text(reasoning=marker)) == CLEAN

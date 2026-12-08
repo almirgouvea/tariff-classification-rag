@@ -57,7 +57,10 @@ def _sorted(rows: Iterable[ReviewRow]) -> list[ReviewRow]:
 
 
 def _first_selection(
-    candidates: Sequence[Candidate], groups: Mapping[str, frozenset[str]], total: int
+    candidates: Sequence[Candidate],
+    groups: Mapping[str, frozenset[str]],
+    total: int,
+    requesters: Mapping[str, frozenset[str]],
 ) -> list[ReviewRow]:
     strata = _by_stratum(candidates)
     sizes = {s: len({_group(groups, n) for n in numbers}) for s, numbers in strata.items()}
@@ -65,7 +68,7 @@ def _first_selection(
         raise SelectionError(f"asked for {total} cases but only {sum(sizes.values())} exist")
     quotas = largest_remainder(sizes, total)
     kinds = {c.ruling_number: c.kind for c in candidates}
-    rows: list[ReviewRow] = []
+    picked: list[tuple[str, str]] = []
     for stratum, numbers in strata.items():
         used: set[frozenset[str]] = set()
         for number in numbers:
@@ -74,15 +77,26 @@ def _first_selection(
             if _group(groups, number) in used:
                 continue
             used.add(_group(groups, number))
-            rows.append(
-                ReviewRow(
-                    ruling_number=number,
-                    set=_SETS[len(rows) % 2],
-                    kind=kinds[number],
-                    stratum=stratum,
-                    status="pending",
-                )
+            picked.append((stratum, number))
+    # A requester's cases all go to one set, so near-duplicates never straddle dev and test.
+    # A new requester goes to the smaller set (dev on ties), which keeps the split even.
+    set_of: dict[frozenset[str], SetName] = {}
+    counts = dict.fromkeys(_SETS, 0)
+    rows: list[ReviewRow] = []
+    for stratum, number in picked:
+        requester = _group(requesters, number)
+        if requester not in set_of:
+            set_of[requester] = "dev" if counts["dev"] <= counts["test"] else "test"
+        counts[set_of[requester]] += 1
+        rows.append(
+            ReviewRow(
+                ruling_number=number,
+                set=set_of[requester],
+                kind=kinds[number],
+                stratum=stratum,
+                status="pending",
             )
+        )
     return _sorted(rows)
 
 
@@ -90,17 +104,26 @@ def _replacements(
     candidates: Sequence[Candidate],
     groups: Mapping[str, frozenset[str]],
     existing: Sequence[ReviewRow],
+    requesters: Mapping[str, frozenset[str]],
 ) -> list[ReviewRow]:
     strata = _by_stratum(candidates)
     taken = {r.ruling_number for r in existing}
     replaced = {r.replaces for r in existing if r.replaces}
-    blocked = {n for r in existing if r.status != "drop" for n in _group(groups, r.ruling_number)}
+    active = [r for r in existing if r.status != "drop"]
+    blocked = {n for r in active for n in _group(groups, r.ruling_number)}
+    requester_set = {_group(requesters, r.ruling_number): r.set for r in active}
     added: list[ReviewRow] = []
     for drop in _sorted(r for r in existing if r.status == "drop"):
         if drop.ruling_number in replaced:
             continue
         pick = next(
-            (n for n in strata.get(drop.stratum, []) if n not in taken and n not in blocked),
+            (
+                n
+                for n in strata.get(drop.stratum, [])
+                if n not in taken
+                and n not in blocked
+                and requester_set.get(_group(requesters, n), drop.set) == drop.set
+            ),
             None,
         )
         if pick is None:
@@ -109,6 +132,7 @@ def _replacements(
             )
         taken.add(pick)
         blocked |= _group(groups, pick)
+        requester_set[_group(requesters, pick)] = drop.set
         added.append(
             ReviewRow(
                 ruling_number=pick,
@@ -127,12 +151,15 @@ def select(
     groups: Mapping[str, frozenset[str]],
     total: int,
     existing: Sequence[ReviewRow],
+    requesters: Mapping[str, frozenset[str]] | None = None,
 ) -> list[ReviewRow]:
     """Review rows for one kind of case: a fresh selection if `existing` is empty, otherwise
-    `existing` plus a replacement for every dropped row that has none yet."""
+    `existing` plus a replacement for every dropped row that has none yet. Without
+    `requesters`, every ruling counts as its own requester."""
+    requesters = requesters or {}
     if not existing:
-        return _first_selection(candidates, groups, total)
-    return _sorted([*existing, *_replacements(candidates, groups, existing)])
+        return _first_selection(candidates, groups, total, requesters)
+    return _sorted([*existing, *_replacements(candidates, groups, existing, requesters)])
 
 
 def cap_per_requester(

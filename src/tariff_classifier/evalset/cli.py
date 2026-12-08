@@ -105,6 +105,7 @@ def _eligible(candidates: Sequence[Candidate], texts: Mapping[str, str]) -> dict
 def _select_all(
     eligible: Mapping[str, _Eligible],
     groups: Mapping[str, frozenset[str]],
+    requesters: Mapping[str, frozenset[str]],
     existing: Sequence[ReviewRow],
     totals: Mapping[Kind, int],
 ) -> list[ReviewRow]:
@@ -118,7 +119,8 @@ def _select_all(
     rows: list[ReviewRow] = []
     for kind, total in totals.items():
         candidates = [e.candidate for e in eligible.values() if e.candidate.kind == kind]
-        rows += select(candidates, groups, total, [r for r in existing if r.kind == kind])
+        same_kind = [r for r in existing if r.kind == kind]
+        rows += select(candidates, groups, total, same_kind, requesters)
     return rows
 
 
@@ -192,15 +194,16 @@ def _build(paths: _Paths, totals: Mapping[Kind, int], requester_cap: int) -> int
     texts = _texts(RulingStore(paths.cross))
     candidates = in_scope_candidates(manifest) + out_of_scope_candidates(manifest)
     eligible = _eligible(candidates, texts)
-    kept = {r["ruling_number"] for r in manifest if r["kept"] == "true"}
-    groups = twin_groups({n: body_after_dear(t) for n, t in texts.items() if n in kept})
+    # Twins among the index (kept rulings) and among every candidate, out-of-scope included.
+    compared = {r["ruling_number"] for r in manifest if r["kept"] == "true"} | set(eligible)
+    groups = twin_groups({n: body_after_dear(t) for n, t in texts.items() if n in compared})
     requesters = requester_groups({n: e.terms for n, e in eligible.items()})
     pool = cap_per_requester(
         [e.candidate for e in eligible.values()], requesters, groups, requester_cap
     )
     eligible = {c.ruling_number: eligible[c.ruling_number] for c in pool}
     try:
-        rows = _select_all(eligible, groups, read_review(paths.review), totals)
+        rows = _select_all(eligible, groups, requesters, read_review(paths.review), totals)
         write_atomic(paths.review, review_bytes(rows))
         _write_drafts(paths.drafts, rows, eligible, paths.edits)
         counts = Counter((r.kind, r.status) for r in rows)
