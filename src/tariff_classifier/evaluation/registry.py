@@ -5,15 +5,33 @@ the labels) and returns a Classifier: the classify function, the configuration r
 run.json, and a close hook the run calls at the end, even after Ctrl+C.
 """
 
+import hashlib
+import sys
 from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Literal
 
+from pydantic import SecretStr, ValidationError
+
+from tariff_classifier.config import Settings
 from tariff_classifier.domain.models import Classification
 from tariff_classifier.evalset.pool import read_manifest
 from tariff_classifier.evaluation.baselines import always_abstain, most_common_code
-from tariff_classifier.evaluation.runner import Classify
+from tariff_classifier.evaluation.runner import Classify, RunError, file_sha256
+from tariff_classifier.rag.llm_only import (
+    EFFORT,
+    MAX_TOKENS,
+    MODEL,
+    STRUCTURED_OUTPUT,
+    LlmOnlyClassifier,
+    StructuredModel,
+    build_structured_model,
+)
+from tariff_classifier.rag.pricing import PRICES
+from tariff_classifier.rag.prompt import prompt_sha256
+from tariff_classifier.rag.tracing import langfuse_tracing
+from tariff_classifier.sources.hts import load_hts_codes
 
 
 def _nothing() -> None:
@@ -52,7 +70,79 @@ def _most_common(context: FactoryContext) -> Classifier:
     return Classifier(classify, {"code": str(code)})
 
 
+def _hts_files(data_dir: Path) -> list[Path]:
+    """The yearly basic editions and the current chapter 85 release (not the release list)."""
+    hts = data_dir / "raw" / "hts"
+    return sorted([*hts.glob("hts_*_basic.json"), *hts.glob("*_ch85.json")])
+
+
+def _valid_codes(data_dir: Path) -> tuple[frozenset[str], str]:
+    """Chapter 85 codes in any local HTS file, and a short hash of those files.
+
+    The union: evaluation rulings date from 2025 on and may use a code a later revision
+    changed. The hash goes into run.json, so resuming after the files change is refused.
+    """
+    files = _hts_files(data_dir)
+    if not files:
+        raise RunError(f"no HTS files in {data_dir / 'raw' / 'hts'}: run fetch-hts first")
+    codes = frozenset().union(*(load_hts_codes(path) for path in files))
+    listing = "".join(f"{path.name}:{file_sha256(path)}\n" for path in files)
+    return codes, hashlib.sha256(listing.encode("utf-8")).hexdigest()[:12]
+
+
+def _load_settings(load: Callable[[], Settings]) -> Settings:
+    try:
+        return load()
+    except ValidationError as error:
+        # Field names only (Settings hides inputs); `from None` keeps the original out of
+        # the traceback anyway (rule 7).
+        fields = ", ".join(str(e["loc"][0]).upper() for e in error.errors() if e["loc"])
+        raise RunError(
+            f"configuration is missing or invalid ({fields}): copy .env.example to .env "
+            "and fill it in"
+        ) from None
+
+
+def make_llm_only(
+    load_settings: Callable[[], Settings] = Settings,
+    build_model: Callable[[SecretStr], StructuredModel] = build_structured_model,
+) -> Factory:
+    """The LLM-only baseline: Claude Haiku 5.5 with no retrieval, traced when Langfuse is set."""
+
+    def factory(context: FactoryContext) -> Classifier:
+        settings = _load_settings(load_settings)
+        if settings.anthropic_api_key is None:
+            raise RunError("ANTHROPIC_API_KEY is not set: add it to .env")
+        valid_codes, hts_sha = _valid_codes(context.data_dir)
+        price = PRICES[MODEL]
+        tracing = langfuse_tracing(
+            settings, session_id=context.run_id, tags=["llm-only", context.set_name]
+        )
+        if tracing is None:
+            print("Langfuse keys not set: running without traces", file=sys.stderr)
+        classify = LlmOnlyClassifier(
+            build_model(settings.anthropic_api_key),
+            valid_codes=valid_codes,
+            price=price,
+            invoke_config=tracing.config if tracing else None,
+        )
+        config = {
+            "model": MODEL,
+            "effort": EFFORT,
+            "max_tokens": str(MAX_TOKENS),
+            "structured_output": STRUCTURED_OUTPUT,
+            "prompt_sha256": prompt_sha256(),
+            "hts_sha256": hts_sha,
+            "price_input_per_mtok": str(price.input_per_mtok),
+            "price_output_per_mtok": str(price.output_per_mtok),
+        }
+        return Classifier(classify, config, tracing.close if tracing else _nothing)
+
+    return factory
+
+
 CLASSIFIERS: dict[str, Factory] = {
     "always-abstain": _always_abstain,
     "most-common": _most_common,
+    "llm-only": make_llm_only(),
 }

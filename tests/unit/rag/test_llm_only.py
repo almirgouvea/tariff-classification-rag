@@ -106,3 +106,12 @@ def test_model_receives_the_built_messages_and_the_invoke_config() -> None:
     _classifier(RunnableLambda(record), config)("a router")
     assert seen["messages"] == build_messages("a router")
     assert seen["metadata"]["langfuse_session_id"] == "run-1"
+
+
+def test_structured_model_builds_offline_and_hides_the_key() -> None:
+    from pydantic import SecretStr
+
+    from tariff_classifier.rag.llm_only import build_structured_model
+
+    model = build_structured_model(SecretStr("sk-ant-LEAK-3"))
+    assert "LEAK" not in repr(model) and "LEAK" not in str(model)

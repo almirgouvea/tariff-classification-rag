@@ -6,10 +6,12 @@ still carries the cost. Errors before an answer (network, authentication, rate l
 the SDK's retries) propagate, and the run records them as failures to retry.
 """
 
-from typing import Any
+from typing import Any, Final, Literal, cast
 
+from langchain_anthropic import ChatAnthropic
 from langchain_core.messages import AIMessage, BaseMessage
 from langchain_core.runnables import Runnable, RunnableConfig
+from pydantic import SecretStr
 
 from tariff_classifier.domain.models import AbstainReason, Classification, HTSCode
 from tariff_classifier.rag.answer import LlmAnswer, resolve_code
@@ -19,6 +21,23 @@ from tariff_classifier.rag.prompt import build_messages
 # What chat_model.with_structured_output(LlmAnswer, method="json_schema", include_raw=True)
 # returns: {"raw": AIMessage, "parsed": LlmAnswer | None, "parsing_error": exception | None}.
 StructuredModel = Runnable[list[BaseMessage], dict[str, Any]]
+
+MODEL = "claude-haiku-5-5"
+EFFORT = "medium"  # the model's default, written out so run.json records it
+MAX_TOKENS = 4096  # room for thinking plus the JSON answer; a cut answer is unparsable
+STRUCTURED_OUTPUT: Final[Literal["json_schema"]] = "json_schema"
+
+
+def build_structured_model(api_key: SecretStr) -> StructuredModel:
+    """Claude with native structured output: the API returns JSON in the LlmAnswer schema.
+
+    No temperature: this model rejects any value other than the default.
+    """
+    chat = ChatAnthropic(model=MODEL, api_key=api_key, effort=EFFORT, max_tokens=MAX_TOKENS)
+    structured = chat.with_structured_output(LlmAnswer, method=STRUCTURED_OUTPUT, include_raw=True)
+    # With include_raw=True the output is always the raw/parsed/parsing_error dict, and the
+    # model accepts any message list; LangChain's signature types both more loosely.
+    return cast(StructuredModel, structured)
 
 
 class LlmOnlyClassifier:
