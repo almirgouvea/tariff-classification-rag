@@ -1,0 +1,169 @@
+"""Score predictions against the evaluation cases.
+
+In-scope accuracy counts every case of the set: an abstention, a classifier error or a
+missing prediction is a wrong answer, so a system cannot look better by answering less.
+Out-of-scope cases are right only when the system abstains.
+"""
+
+import math
+import statistics
+from collections.abc import Mapping, Sequence
+
+from pydantic import BaseModel, ConfigDict
+
+from tariff_classifier.domain.models import HTSCode, Level
+from tariff_classifier.evalset.publish import EvalCase
+from tariff_classifier.evaluation.stats import mcnemar_p, wilson_interval
+
+LEVELS: tuple[Level, ...] = (4, 6, 8)
+SUPPORT_BANDS = ("0", "1-4", "5+")
+
+
+class Prediction(BaseModel):
+    """One line of predictions.jsonl. `code` is the dotted HTS code, None for no answer."""
+
+    model_config = ConfigDict(frozen=True)
+
+    id: str
+    code: str | None
+    cited_rulings: tuple[str, ...] = ()
+    cost_usd: float | None = None
+    latency_s: float
+    error: str | None = None
+
+    @property
+    def abstained(self) -> bool:
+        return self.code is None and self.error is None
+
+
+class Rate(BaseModel):
+    """k of n, with its 95% Wilson interval; rate and interval are None when n is 0."""
+
+    k: int
+    n: int
+    rate: float | None
+    low: float | None
+    high: float | None
+
+
+class Metrics(BaseModel):
+    n_cases: int
+    n_predicted: int
+    errors: int
+    complete: bool
+    accuracy: dict[str, Rate]
+    accuracy_when_answered: dict[str, Rate]
+    abstention: Rate
+    out_of_scope_abstention: Rate
+    accuracy_6_by_support: dict[str, Rate]
+    cost_total_usd: float | None
+    cost_mean_usd: float | None
+    latency_mean_s: float | None
+    latency_median_s: float | None
+    latency_p95_s: float | None
+
+
+class PairRow(BaseModel):
+    """Paired comparison of runs A and B on the in-scope cases at one level."""
+
+    level: int
+    both: int
+    only_a: int
+    only_b: int
+    neither: int
+    delta: float  # accuracy of B minus accuracy of A, as a fraction
+    p_value: float
+
+
+def is_correct(case: EvalCase, prediction: Prediction | None, level: Level) -> bool:
+    if prediction is None or prediction.error is not None:
+        return False
+    if case.expected_code is None:
+        return prediction.abstained
+    if prediction.code is None:
+        return False
+    expected = HTSCode.parse(case.expected_code)
+    return expected.matches(HTSCode.parse(prediction.code), level)
+
+
+def _rate(k: int, n: int) -> Rate:
+    if n == 0:
+        return Rate(k=k, n=n, rate=None, low=None, high=None)
+    low, high = wilson_interval(k, n)
+    return Rate(k=k, n=n, rate=k / n, low=low, high=high)
+
+
+def _band(support: int | None) -> str:
+    if not support:
+        return "0"
+    return "1-4" if support < 5 else "5+"
+
+
+def _p95(values: Sequence[float]) -> float:
+    ordered = sorted(values)
+    return ordered[math.ceil(0.95 * len(ordered)) - 1]
+
+
+def score(cases: Sequence[EvalCase], predictions: Mapping[str, Prediction]) -> Metrics:
+    in_scope = [c for c in cases if c.kind == "in_scope"]
+    out_of_scope = [c for c in cases if c.kind == "out_of_scope"]
+    present = [predictions[c.id] for c in cases if c.id in predictions]
+    answered = [c for c in in_scope if (p := predictions.get(c.id)) and p.code is not None]
+    abstained = [c for c in in_scope if (p := predictions.get(c.id)) and p.abstained]
+
+    def correct(group: Sequence[EvalCase], level: Level) -> int:
+        return sum(is_correct(c, predictions.get(c.id), level) for c in group)
+
+    by_support = {
+        band: [c for c in in_scope if _band(c.index_support) == band] for band in SUPPORT_BANDS
+    }
+    costs = [p.cost_usd for p in present]
+    known_costs = [c for c in costs if c is not None]
+    cost_total = sum(known_costs) if present and len(known_costs) == len(costs) else None
+    latencies = [p.latency_s for p in present]
+    errors = sum(p.error is not None for p in present)
+    return Metrics(
+        n_cases=len(cases),
+        n_predicted=len(present),
+        errors=errors,
+        complete=errors == 0 and len(present) == len(cases),
+        accuracy={str(lv): _rate(correct(in_scope, lv), len(in_scope)) for lv in LEVELS},
+        accuracy_when_answered={
+            str(lv): _rate(correct(answered, lv), len(answered)) for lv in LEVELS
+        },
+        abstention=_rate(len(abstained), len(in_scope)),
+        out_of_scope_abstention=_rate(correct(out_of_scope, 6), len(out_of_scope)),
+        accuracy_6_by_support={
+            band: _rate(correct(group, 6), len(group)) for band, group in by_support.items()
+        },
+        cost_total_usd=cost_total,
+        cost_mean_usd=cost_total / len(present) if cost_total is not None else None,
+        latency_mean_s=statistics.fmean(latencies) if latencies else None,
+        latency_median_s=statistics.median(latencies) if latencies else None,
+        latency_p95_s=_p95(latencies) if latencies else None,
+    )
+
+
+def compare(
+    cases: Sequence[EvalCase], a: Mapping[str, Prediction], b: Mapping[str, Prediction]
+) -> list[PairRow]:
+    in_scope = [c for c in cases if c.kind == "in_scope"]
+    rows = []
+    for level in LEVELS:
+        pairs = [
+            (is_correct(c, a.get(c.id), level), is_correct(c, b.get(c.id), level)) for c in in_scope
+        ]
+        only_a = sum(x and not y for x, y in pairs)
+        only_b = sum(y and not x for x, y in pairs)
+        rows.append(
+            PairRow(
+                level=level,
+                both=sum(x and y for x, y in pairs),
+                only_a=only_a,
+                only_b=only_b,
+                neither=sum(not x and not y for x, y in pairs),
+                delta=(only_b - only_a) / len(in_scope) if in_scope else 0.0,
+                p_value=mcnemar_p(only_a, only_b),
+            )
+        )
+    return rows

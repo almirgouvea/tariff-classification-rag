@@ -1,0 +1,94 @@
+{
+  "n_cases": 55,
+  "n_predicted": 55,
+  "errors": 0,
+  "complete": true,
+  "accuracy": {
+    "4": {
+      "k": 0,
+      "n": 50,
+      "rate": 0.0,
+      "low": 0.0,
+      "high": 0.07135003417431873
+    },
+    "6": {
+      "k": 0,
+      "n": 50,
+      "rate": 0.0,
+      "low": 0.0,
+      "high": 0.07135003417431873
+    },
+    "8": {
+      "k": 0,
+      "n": 50,
+      "rate": 0.0,
+      "low": 0.0,
+      "high": 0.07135003417431873
+    }
+  },
+  "accuracy_when_answered": {
+    "4": {
+      "k": 0,
+      "n": 0,
+      "rate": null,
+      "low": null,
+      "high": null
+    },
+    "6": {
+      "k": 0,
+      "n": 0,
+      "rate": null,
+      "low": null,
+      "high": null
+    },
+    "8": {
+      "k": 0,
+      "n": 0,
+      "rate": null,
+      "low": null,
+      "high": null
+    }
+  },
+  "abstention": {
+    "k": 50,
+    "n": 50,
+    "rate": 1.0,
+    "low": 0.9286499658256813,
+    "high": 1.0
+  },
+  "out_of_scope_abstention": {
+    "k": 5,
+    "n": 5,
+    "rate": 1.0,
+    "low": 0.5655085052479191,
+    "high": 1.0
+  },
+  "accuracy_6_by_support": {
+    "0": {
+      "k": 0,
+      "n": 2,
+      "rate": 0.0,
+      "low": 0.0,
+      "high": 0.6576280471103807
+    },
+    "1-4": {
+      "k": 0,
+      "n": 13,
+      "rate": 0.0,
+      "low": 0.0,
+      "high": 0.22810184305529166
+    },
+    "5+": {
+      "k": 0,
+      "n": 35,
+      "rate": 0.0,
+      "low": 0.0,
+      "high": 0.09890426758938868
+    }
+  },
+  "cost_total_usd": 0.0,
+  "cost_mean_usd": 0.0,
+  "latency_mean_s": 5.372727967121385e-06,
+  "latency_median_s": 3.5999983083456755e-06,
+  "latency_p95_s": 1.6400001186411828e-05
+}

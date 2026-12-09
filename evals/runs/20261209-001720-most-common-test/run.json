@@ -1,0 +1,15 @@
+{
+  "run_id": "20261209-001720-most-common-test",
+  "classifier": "most-common",
+  "config": {
+    "code": "8518.90.8100"
+  },
+  "config_sha256": "c49354def63233b801daaab0062d61cd5021ca2553c98126a97a1357ec273344",
+  "set_name": "test",
+  "set_sha256": "895a602f786eb0cffe2e6b2fa217e9ebeffc53ccd6b3e63d95aa175f64ddf70e",
+  "commit": "1d594fda3ecc3b39109bf15ebb8996e05f2f9f77",
+  "dirty": false,
+  "started_at": "2026-12-09T00:17:20.687866Z",
+  "finished_at": "2026-12-09T00:17:20.699393Z",
+  "n_cases": 55
+}

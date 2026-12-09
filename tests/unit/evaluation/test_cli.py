@@ -1,0 +1,246 @@
+import json
+from collections.abc import Mapping
+from datetime import UTC, datetime
+from pathlib import Path
+from typing import Any
+
+import pytest
+
+from tariff_classifier.domain.models import Classification, HTSCode
+from tariff_classifier.evaluation.cli import main
+from tariff_classifier.evaluation.registry import CLASSIFIERS, Factory
+from tariff_classifier.evaluation.runner import Classify, file_sha256
+
+from .cases import case
+
+DEV = [case("N1", "8504.40.9580", 0), case("N2", "8518.30.2000", 3), case("N9", None)]
+TEST = [case("N3", "8544.42.9090", 7, set="test"), case("N8", None, set="test")]
+ANSWERS = {c.description: c.expected_code for c in DEV + TEST}
+NOW = datetime(2026, 12, 9, 12, 0, 0, tzinfo=UTC)
+REMINDER = "rule 9: the test set only reports a configuration already chosen"
+
+
+def _perfect(config: dict[str, str] | None = None) -> Factory:
+    def factory(data_dir: Path, evals_dir: Path) -> tuple[Classify, dict[str, str]]:
+        def classify(text: str) -> Classification:
+            code = ANSWERS[text]
+            return Classification(code=HTSCode.parse(code) if code else None, cost_usd=0.001)
+
+        return classify, dict(config or {})
+
+    return factory
+
+
+def _boom(data_dir: Path, evals_dir: Path) -> tuple[Classify, dict[str, str]]:
+    def classify(text: str) -> Classification:
+        if "N2" in text:
+            raise RuntimeError("api key sk-secret-123 rejected")
+        return Classification(code=None)
+
+    return classify, {}
+
+
+@pytest.fixture
+def evals(tmp_path: Path) -> Path:
+    evals = tmp_path / "evals"
+    evals.mkdir()
+    for name, cases in (("dev", DEV), ("test", TEST)):
+        text = "".join(c.model_dump_json() + "\n" for c in cases)
+        (evals / f"{name}.jsonl").write_text(text, encoding="utf-8")
+    return evals
+
+
+def run(
+    evals: Path,
+    *argv: str,
+    classifiers: Mapping[str, Factory] | None = None,
+    git: tuple[str, bool] = ("abc123", False),
+    now: datetime = NOW,
+) -> int:
+    return main(
+        list(argv),
+        data_dir=evals.parent / "data",
+        evals_dir=evals,
+        classifiers=classifiers or {"perfect": _perfect(), "boom": _boom},
+        git=lambda: git,
+        now=lambda: now,
+    )
+
+
+def _json(path: Path) -> Any:
+    return json.loads(path.read_text(encoding="utf-8"))
+
+
+def test_run_writes_the_three_files_and_scores_perfectly(
+    evals: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    assert run(evals, "run", "--classifier", "perfect") == 0
+    [run_dir] = (evals / "runs").iterdir()
+    assert run_dir.name == "20261209-120000-perfect-dev"
+    info = _json(run_dir / "run.json")
+    assert info["commit"] == "abc123" and not info["dirty"] and info["n_cases"] == 3
+    assert info["set_sha256"] == file_sha256(evals / "dev.jsonl")
+    assert info["finished_at"] is not None
+    metrics = _json(run_dir / "metrics.json")
+    assert metrics["accuracy"]["6"]["rate"] == 1.0 and metrics["complete"]
+    assert len((run_dir / "predictions.jsonl").read_text(encoding="utf-8").splitlines()) == 3
+    out = capsys.readouterr().out
+    assert run_dir.name in out and "100.0%" in out and REMINDER not in out
+
+
+def test_unknown_classifier_lists_the_valid_ones(
+    evals: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    assert run(evals, "run", "--classifier", "nope") == 1
+    err = capsys.readouterr().err
+    assert "perfect" in err and "boom" in err
+    assert not (evals / "runs").exists()
+
+
+def test_missing_set_file_exits_2(evals: Path) -> None:
+    (evals / "dev.jsonl").unlink()
+    assert run(evals, "run", "--classifier", "perfect") == 2
+
+
+def test_test_set_refuses_dirty_code_and_reminds_rule_9(
+    evals: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    assert run(evals, "run", "--classifier", "perfect", "--set", "test", git=("abc", True)) == 1
+    assert not (evals / "runs").exists()
+    assert "commit" in capsys.readouterr().err
+    assert run(evals, "run", "--classifier", "perfect", "--set", "test") == 0
+    assert REMINDER in capsys.readouterr().out
+    assert (evals / "runs" / "20261209-120000-perfect-test").is_dir()
+
+
+def test_dirty_code_is_allowed_on_dev_and_recorded(evals: Path) -> None:
+    assert run(evals, "run", "--classifier", "perfect", git=("abc", True)) == 0
+    [run_dir] = (evals / "runs").iterdir()
+    assert _json(run_dir / "run.json")["dirty"] is True
+
+
+def test_existing_run_id_is_refused(evals: Path) -> None:
+    assert run(evals, "run", "--classifier", "perfect") == 0
+    assert run(evals, "run", "--classifier", "perfect") == 1
+
+
+def test_failed_cases_exit_1_and_resume_finishes_the_run(
+    evals: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    assert run(evals, "run", "--classifier", "boom") == 1
+    run_id = "20261209-120000-boom-dev"
+    err = capsys.readouterr().err
+    assert f"--resume {run_id}" in err and "1 cases failed" in err
+    for path in (evals / "runs").rglob("*"):
+        if path.is_file():
+            assert "sk-secret" not in path.read_text(encoding="utf-8")
+    later = datetime(2026, 12, 9, 13, 0, 0, tzinfo=UTC)
+    fixed = {"boom": _perfect()}
+    assert (
+        run(evals, "run", "--classifier", "boom", "--resume", run_id, classifiers=fixed, now=later)
+        == 0
+    )
+    metrics = _json(evals / "runs" / run_id / "metrics.json")
+    assert metrics["complete"] and metrics["errors"] == 0
+    info = _json(evals / "runs" / run_id / "run.json")
+    assert info["started_at"].startswith("2026-12-09T12:00") and info["finished_at"].startswith(
+        "2026-12-09T13:00"
+    )
+
+
+@pytest.mark.parametrize("change", ["commit", "config", "set"])
+def test_resume_refuses_changed_commit_config_or_set(
+    evals: Path, capsys: pytest.CaptureFixture[str], change: str
+) -> None:
+    assert run(evals, "run", "--classifier", "boom") == 1
+    run_id = "20261209-120000-boom-dev"
+    capsys.readouterr()
+    git = ("def456", False) if change == "commit" else ("abc123", False)
+    classifiers: dict[str, Factory] = {"boom": _perfect({"v": "2"} if change == "config" else None)}
+    if change == "set":
+        with (evals / "dev.jsonl").open("a", encoding="utf-8") as handle:
+            handle.write(case("N4", "8507.60.0020").model_dump_json() + "\n")
+    code = run(
+        evals, "run", "--classifier", "boom", "--resume", run_id, classifiers=classifiers, git=git
+    )
+    assert code == 1
+    assert change in capsys.readouterr().err
+
+
+def test_resume_refuses_a_different_classifier_or_unknown_run(evals: Path) -> None:
+    assert run(evals, "run", "--classifier", "boom") == 1
+    assert run(evals, "run", "--classifier", "perfect", "--resume", "20261209-120000-boom-dev") == 1
+    assert run(evals, "run", "--classifier", "perfect", "--resume", "nope") == 1
+
+
+def test_report_recomputes_without_calling_the_classifier(
+    evals: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    assert run(evals, "run", "--classifier", "perfect") == 0
+    capsys.readouterr()
+    assert run(evals, "report", "20261209-120000-perfect-dev", classifiers={}) == 0
+    assert "100.0%" in capsys.readouterr().out
+    assert run(evals, "report", "nope") == 1
+
+
+def test_compare_prints_one_row_per_level(evals: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    both = {"perfect": _perfect(), "abstain": CLASSIFIERS["always-abstain"]}
+    assert run(evals, "run", "--classifier", "perfect", classifiers=both) == 0
+    later = datetime(2026, 12, 9, 13, 0, 0, tzinfo=UTC)
+    assert run(evals, "run", "--classifier", "abstain", classifiers=both, now=later) == 0
+    capsys.readouterr()
+    code = run(evals, "compare", "20261209-120000-perfect-dev", "20261209-130000-abstain-dev")
+    assert code == 0
+    out = capsys.readouterr().out
+    assert all(f"{level}-digit" in out for level in (4, 6, 8)) and REMINDER not in out
+    assert "-100.0pp" in out  # B (abstain) loses every in-scope case A gets right
+
+
+def test_compare_refuses_different_sets_and_reminds_rule_9_on_test(
+    evals: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    assert run(evals, "run", "--classifier", "perfect") == 0
+    assert run(evals, "run", "--classifier", "perfect", "--set", "test") == 0
+    later = datetime(2026, 12, 9, 13, 0, 0, tzinfo=UTC)
+    assert run(evals, "run", "--classifier", "boom", "--set", "test", now=later) == 0
+    capsys.readouterr()
+    dev, test = "20261209-120000-perfect-dev", "20261209-120000-perfect-test"
+    assert run(evals, "compare", dev, test) == 1
+    assert run(evals, "compare", test, "20261209-130000-boom-test") == 0
+    assert REMINDER in capsys.readouterr().out
+
+
+@pytest.mark.parametrize("dirty_before", [False, True])
+def test_resume_refuses_uncommitted_code(
+    evals: Path, capsys: pytest.CaptureFixture[str], dirty_before: bool
+) -> None:
+    assert run(evals, "run", "--classifier", "boom", git=("abc123", dirty_before)) == 1
+    run_id = "20261209-120000-boom-dev"
+    capsys.readouterr()
+    fixed = {"boom": _perfect()}
+    code = run(
+        evals,
+        "run",
+        "--classifier",
+        "boom",
+        "--resume",
+        run_id,
+        classifiers=fixed,
+        git=("abc123", not dirty_before),
+    )
+    assert code == 1
+    assert "uncommitted" in capsys.readouterr().err
+    assert _json(evals / "runs" / run_id / "metrics.json")["errors"] == 1
+
+
+def test_compare_refuses_an_incomplete_run(evals: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    assert run(evals, "run", "--classifier", "perfect") == 0
+    later = datetime(2026, 12, 9, 13, 0, 0, tzinfo=UTC)
+    assert run(evals, "run", "--classifier", "perfect", now=later) == 0
+    partial = evals / "runs" / "20261209-130000-perfect-dev" / "predictions.jsonl"
+    partial.write_text(partial.read_text(encoding="utf-8").splitlines()[0] + "\n", encoding="utf-8")
+    capsys.readouterr()
+    code = run(evals, "compare", "20261209-120000-perfect-dev", "20261209-130000-perfect-dev")
+    assert code == 1
+    err = capsys.readouterr().err
+    assert "20261209-130000-perfect-dev" in err and "--resume" in err
