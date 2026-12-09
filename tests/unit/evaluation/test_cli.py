@@ -8,7 +8,7 @@ import pytest
 
 from tariff_classifier.domain.models import Classification, HTSCode
 from tariff_classifier.evaluation.cli import main
-from tariff_classifier.evaluation.registry import Factory
+from tariff_classifier.evaluation.registry import CLASSIFIERS, Factory
 from tariff_classifier.evaluation.runner import Classify, file_sha256
 
 from .cases import case
@@ -184,14 +184,16 @@ def test_report_recomputes_without_calling_the_classifier(
 
 
 def test_compare_prints_one_row_per_level(evals: Path, capsys: pytest.CaptureFixture[str]) -> None:
-    assert run(evals, "run", "--classifier", "perfect") == 0
+    both = {"perfect": _perfect(), "abstain": CLASSIFIERS["always-abstain"]}
+    assert run(evals, "run", "--classifier", "perfect", classifiers=both) == 0
     later = datetime(2026, 12, 9, 13, 0, 0, tzinfo=UTC)
-    assert run(evals, "run", "--classifier", "boom", now=later) == 1
+    assert run(evals, "run", "--classifier", "abstain", classifiers=both, now=later) == 0
     capsys.readouterr()
-    code = run(evals, "compare", "20261209-120000-perfect-dev", "20261209-130000-boom-dev")
+    code = run(evals, "compare", "20261209-120000-perfect-dev", "20261209-130000-abstain-dev")
     assert code == 0
     out = capsys.readouterr().out
     assert all(f"{level}-digit" in out for level in (4, 6, 8)) and REMINDER not in out
+    assert "-100.0pp" in out  # B (abstain) loses every in-scope case A gets right
 
 
 def test_compare_refuses_different_sets_and_reminds_rule_9_on_test(
@@ -206,3 +208,39 @@ def test_compare_refuses_different_sets_and_reminds_rule_9_on_test(
     assert run(evals, "compare", dev, test) == 1
     assert run(evals, "compare", test, "20261209-130000-boom-test") == 0
     assert REMINDER in capsys.readouterr().out
+
+
+@pytest.mark.parametrize("dirty_before", [False, True])
+def test_resume_refuses_uncommitted_code(
+    evals: Path, capsys: pytest.CaptureFixture[str], dirty_before: bool
+) -> None:
+    assert run(evals, "run", "--classifier", "boom", git=("abc123", dirty_before)) == 1
+    run_id = "20261209-120000-boom-dev"
+    capsys.readouterr()
+    fixed = {"boom": _perfect()}
+    code = run(
+        evals,
+        "run",
+        "--classifier",
+        "boom",
+        "--resume",
+        run_id,
+        classifiers=fixed,
+        git=("abc123", not dirty_before),
+    )
+    assert code == 1
+    assert "uncommitted" in capsys.readouterr().err
+    assert _json(evals / "runs" / run_id / "metrics.json")["errors"] == 1
+
+
+def test_compare_refuses_an_incomplete_run(evals: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    assert run(evals, "run", "--classifier", "perfect") == 0
+    later = datetime(2026, 12, 9, 13, 0, 0, tzinfo=UTC)
+    assert run(evals, "run", "--classifier", "perfect", now=later) == 0
+    partial = evals / "runs" / "20261209-130000-perfect-dev" / "predictions.jsonl"
+    partial.write_text(partial.read_text(encoding="utf-8").splitlines()[0] + "\n", encoding="utf-8")
+    capsys.readouterr()
+    code = run(evals, "compare", "20261209-120000-perfect-dev", "20261209-130000-perfect-dev")
+    assert code == 1
+    err = capsys.readouterr().err
+    assert "20261209-130000-perfect-dev" in err and "--resume" in err

@@ -118,6 +118,9 @@ def _run(
     set_sha, config_sha = file_sha256(set_path), config_sha256(config)
     cases = load_cases(set_path)
     if previous is not None and run_dir is not None:
+        if previous.dirty or dirty:
+            # Uncommitted code has no identity: the answers could come from two versions.
+            raise _Refused(f"cannot resume {previous.run_id}: uncommitted changes; start a new run")
         changed = [
             name
             for name, old, new in (
@@ -183,6 +186,11 @@ def _compare(args: argparse.Namespace, evals_dir: Path) -> int:
     cases = _cases_for(evals_dir, info_a)
     a = read_predictions(dir_a / "predictions.jsonl")
     b = read_predictions(dir_b / "predictions.jsonl")
+    for info, predictions in ((info_a, a), (info_b, b)):
+        if not score(cases, predictions).complete:
+            raise _Refused(
+                f"run {info.run_id} is incomplete: run --resume {info.run_id} before comparing"
+            )
     print(f"A = {info_a.run_id}\nB = {info_b.run_id}")
     print("level    both  only A  only B  neither  B - A    p (McNemar)")
     for row in compare(cases, a, b):
