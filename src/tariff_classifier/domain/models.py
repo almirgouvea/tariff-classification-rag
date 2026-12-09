@@ -3,7 +3,7 @@
 import re
 from typing import Literal
 
-from pydantic import BaseModel, ConfigDict, field_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 _VALID_LENGTHS = frozenset({4, 6, 8, 10})
 _ASCII_DIGITS = re.compile(r"[0-9]+")
@@ -64,3 +64,13 @@ class HTSCode(BaseModel):
         d = self.digits
         parts = [d[:4], d[4:6], d[6:]]
         return ".".join(p for p in parts if p)
+
+
+class Classification(BaseModel):
+    """What a classifier answers for one product description. `code=None` means it abstains."""
+
+    model_config = ConfigDict(frozen=True)
+
+    code: HTSCode | None
+    cited_rulings: tuple[str, ...] = ()
+    cost_usd: float | None = Field(default=None, ge=0)
