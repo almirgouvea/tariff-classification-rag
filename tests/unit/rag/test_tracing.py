@@ -1,0 +1,130 @@
+"""Langfuse tracing with fake clients: no test reaches Langfuse (rule 6)."""
+
+import traceback
+from typing import Any, ClassVar
+from uuid import UUID
+
+import pytest
+from langchain_core.callbacks import BaseCallbackHandler
+from langchain_core.messages import AIMessage, BaseMessage
+from langchain_core.runnables import RunnableLambda
+from pydantic import SecretStr
+
+from tariff_classifier.config import Settings
+from tariff_classifier.rag import tracing
+from tariff_classifier.rag.answer import LlmAnswer
+from tariff_classifier.rag.llm_only import LlmOnlyClassifier
+from tariff_classifier.rag.pricing import PRICES
+from tariff_classifier.rag.tracing import langfuse_tracing
+
+DB_URL = "postgresql://user:pass@localhost:5432/customs"
+
+
+class FakeClient:
+    instances: ClassVar[list["FakeClient"]] = []
+
+    def __init__(self, **kwargs: Any) -> None:
+        self.kwargs = kwargs
+        self.shutdowns = 0
+        self.fail = False
+        FakeClient.instances.append(self)
+
+    def shutdown(self) -> None:
+        self.shutdowns += 1
+        if self.fail:
+            raise RuntimeError("could not reach Langfuse with sk-lf-LEAK-9")
+
+
+class FakeHandler(BaseCallbackHandler):
+    def __init__(self, *, public_key: str | None = None) -> None:
+        self.public_key = public_key
+
+
+@pytest.fixture(autouse=True)
+def _fakes(monkeypatch: pytest.MonkeyPatch) -> None:
+    FakeClient.instances = []
+    monkeypatch.setattr(tracing, "Langfuse", FakeClient)
+    monkeypatch.setattr(tracing, "CallbackHandler", FakeHandler)
+
+
+def _settings(public: str | None = "pk-lf-1", secret: str | None = "sk-lf-LEAK-9") -> Settings:
+    return Settings(
+        _env_file=None,
+        database_url=DB_URL,
+        langfuse_public_key=public,
+        langfuse_secret_key=SecretStr(secret) if secret else None,
+    )
+
+
+@pytest.mark.parametrize(("public", "secret"), [(None, None), ("pk-lf-1", None), (None, "sk")])
+def test_no_tracing_without_both_keys(public: str | None, secret: str | None) -> None:
+    assert langfuse_tracing(_settings(public, secret), session_id="r", tags=["x"]) is None
+    assert FakeClient.instances == []
+
+
+def test_tracing_config_carries_session_and_tags() -> None:
+    run_id = "20261209-120000-llm-only-dev"
+    t = langfuse_tracing(_settings(), session_id=run_id, tags=["llm-only", "dev"])
+    assert t is not None
+    assert t.config.get("metadata") == {
+        "langfuse_session_id": run_id,
+        "langfuse_tags": ["llm-only", "dev"],
+    }
+    callbacks = t.config.get("callbacks")
+    assert isinstance(callbacks, list)
+    [handler] = callbacks
+    assert isinstance(handler, FakeHandler) and handler.public_key == "pk-lf-1"
+    [client] = FakeClient.instances
+    assert client.kwargs == {
+        "public_key": "pk-lf-1",
+        "secret_key": "sk-lf-LEAK-9",
+        "base_url": "https://cloud.langfuse.com",
+    }
+
+
+def test_close_flushes_and_swallows_errors(capsys: pytest.CaptureFixture[str]) -> None:
+    t = langfuse_tracing(_settings(), session_id="r", tags=[])
+    assert t is not None
+    [client] = FakeClient.instances
+    t.close()
+    assert client.shutdowns == 1
+    client.fail = True
+    t.close()
+    captured = capsys.readouterr()
+    assert "Langfuse flush failed (RuntimeError)" in captured.err
+    assert "LEAK" not in captured.out + captured.err
+
+
+class _Exploding(BaseCallbackHandler):
+    def on_chain_start(self, serialized: Any, inputs: Any, *, run_id: UUID, **kwargs: Any) -> None:
+        raise RuntimeError("tracing backend down")
+
+
+def test_failing_callback_does_not_change_the_answer() -> None:
+    raw = AIMessage(
+        content="", usage_metadata={"input_tokens": 1, "output_tokens": 1, "total_tokens": 2}
+    )
+    answer = LlmAnswer(code="8517.62.0090", rationale="Router.")
+
+    def model(messages: list[BaseMessage]) -> dict[str, Any]:
+        return {"raw": raw, "parsed": answer, "parsing_error": None}
+
+    def classify(config: Any) -> Any:
+        return LlmOnlyClassifier(
+            RunnableLambda(model),
+            valid_codes=frozenset({"8517620090"}),
+            price=PRICES["claude-haiku-5-5"],
+            invoke_config=config,
+        )("a router")
+
+    assert classify({"callbacks": [_Exploding()]}) == classify(None)
+
+
+def test_settings_error_with_langfuse_secret_does_not_leak(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.delenv("DATABASE_URL", raising=False)
+    monkeypatch.setenv("LANGFUSE_SECRET_KEY", "sk-lf-LEAKCHECK-1")
+    with pytest.raises(Exception) as excinfo:
+        Settings(_env_file=None)
+    assert "LEAKCHECK" not in "".join(traceback.format_exception(excinfo.value))
+    monkeypatch.setenv("DATABASE_URL", DB_URL)
+    assert "LEAKCHECK" not in repr(Settings(_env_file=None))

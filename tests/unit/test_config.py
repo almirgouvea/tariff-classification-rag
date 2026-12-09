@@ -8,7 +8,14 @@ DB_URL = "postgresql://user:pass@localhost:5432/customs"
 
 @pytest.fixture(autouse=True)
 def _clean_env(monkeypatch: pytest.MonkeyPatch) -> None:
-    for name in ("DATABASE_URL", "ANTHROPIC_API_KEY", "OPENAI_API_KEY"):
+    for name in (
+        "DATABASE_URL",
+        "ANTHROPIC_API_KEY",
+        "OPENAI_API_KEY",
+        "LANGFUSE_PUBLIC_KEY",
+        "LANGFUSE_SECRET_KEY",
+        "LANGFUSE_BASE_URL",
+    ):
         monkeypatch.delenv(name, raising=False)
 
 
@@ -58,3 +65,10 @@ def test_validation_error_does_not_echo_api_key(monkeypatch: pytest.MonkeyPatch)
     with pytest.raises(ValidationError) as excinfo:
         Settings(_env_file=None)
     assert "LEAKCHECK" not in str(excinfo.value)
+
+
+def test_langfuse_settings_default_to_off_and_cloud(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("DATABASE_URL", DB_URL)
+    settings = Settings(_env_file=None)
+    assert settings.langfuse_public_key is None and settings.langfuse_secret_key is None
+    assert settings.langfuse_base_url == "https://cloud.langfuse.com"
