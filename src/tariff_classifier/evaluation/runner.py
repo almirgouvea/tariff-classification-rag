@@ -91,6 +91,7 @@ def _predict(case: EvalCase, classify: Classify, clock: Callable[[], float]) -> 
         cited_rulings=result.cited_rulings,
         cost_usd=result.cost_usd,
         latency_s=clock() - start,
+        abstain_reason=result.abstain_reason,
     )
 
 

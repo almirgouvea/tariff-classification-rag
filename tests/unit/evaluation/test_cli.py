@@ -244,3 +244,16 @@ def test_compare_refuses_an_incomplete_run(evals: Path, capsys: pytest.CaptureFi
     assert code == 1
     err = capsys.readouterr().err
     assert "20261209-130000-perfect-dev" in err and "--resume" in err
+
+
+def test_report_prints_abstain_reasons(evals: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    def factory(data_dir: Path, evals_dir: Path) -> tuple[Classify, dict[str, str]]:
+        def classify(text: str) -> Classification:
+            return Classification(code=None, abstain_reason="out_of_scope")
+
+        return classify, {}
+
+    assert run(evals, "run", "--classifier", "oos", classifiers={"oos": factory}) == 0
+    out = capsys.readouterr().out
+    assert "abstain reasons (out of scope): out_of_scope 1" in out
+    assert "abstain reasons (in scope): out_of_scope 2" in out

@@ -141,3 +141,20 @@ def test_git_state_ignores_run_files(tmp_path: Path) -> None:
     assert len(commit) == 40 and not dirty
     (tmp_path / "other.txt").write_text("b", encoding="utf-8")
     assert git_state(tmp_path) == (commit, True)
+
+
+def test_abstain_reason_is_written_to_predictions(tmp_path: Path) -> None:
+    def classify(text: str) -> Classification:
+        return Classification(code=None, abstain_reason="refused", cost_usd=0.002)
+
+    path = tmp_path / "p.jsonl"
+    execute([case("N1", "8504.40.9580")], classify, path)
+    line = json.loads(path.read_text(encoding="utf-8"))
+    assert line["abstain_reason"] == "refused" and line["cost_usd"] == 0.002
+    assert read_predictions(path)["N1"].abstain_reason == "refused"
+
+
+def test_old_prediction_lines_without_reason_still_read(tmp_path: Path) -> None:
+    path = tmp_path / "p.jsonl"
+    path.write_text('{"id": "N1", "code": null, "latency_s": 1.0}\n', encoding="utf-8")
+    assert read_predictions(path)["N1"].abstain_reason is None

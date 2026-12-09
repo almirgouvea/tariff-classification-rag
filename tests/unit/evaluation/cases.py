@@ -2,6 +2,7 @@
 
 from datetime import date
 
+from tariff_classifier.domain.models import AbstainReason
 from tariff_classifier.evalset.publish import EvalCase
 from tariff_classifier.evaluation.scoring import Prediction
 
@@ -31,5 +32,8 @@ def pred(
     error: str | None = None,
     cost: float | None = None,
     latency: float = 1.0,
+    reason: AbstainReason | None = None,
 ) -> Prediction:
-    return Prediction(id=id, code=code, cost_usd=cost, latency_s=latency, error=error)
+    return Prediction(
+        id=id, code=code, cost_usd=cost, latency_s=latency, error=error, abstain_reason=reason
+    )

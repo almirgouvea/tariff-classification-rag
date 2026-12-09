@@ -56,6 +56,13 @@ def _table(metrics: Metrics) -> str:
         lines.append(f"accuracy {level}-digit when answered {_pct(rate)}")
     lines.append(f"abstention (in scope)          {_pct(metrics.abstention)}")
     lines.append(f"abstention (out of scope)      {_pct(metrics.out_of_scope_abstention)}")
+    for scope, reasons in (
+        ("in scope", metrics.abstain_reasons_in_scope),
+        ("out of scope", metrics.abstain_reasons_out_of_scope),
+    ):
+        if reasons:
+            counts = ", ".join(f"{reason} {n}" for reason, n in reasons.items())
+            lines.append(f"abstain reasons ({scope}): {counts}")
     for band, rate in metrics.accuracy_6_by_support.items():
         lines.append(f"accuracy 6-digit, support {band:<4} {_pct(rate)}")
     lines.append(
