@@ -52,6 +52,7 @@ uv run python -m tariff_classifier.sources collect-rulings  # seeds in data/raw/
 uv run python -m tariff_classifier.sources coverage         # rebuild data/manifest from disk only
 uv run python -m tariff_classifier.evalset build            # select, draft and publish the dev/test sets (reads data/raw)
 uv run python -m tariff_classifier.evaluation run --classifier NAME [--set test]  # score a classifier; writes evals/runs/<id>/
+uv run python -m tariff_classifier.evaluation run --classifier llm-only   # paid: Claude Haiku 5.5, needs ANTHROPIC_API_KEY; Langfuse optional
 uv run python -m tariff_classifier.evaluation report RUN_ID      # recompute a run's metrics from its files
 uv run python -m tariff_classifier.evaluation compare RUN_A RUN_B  # paired comparison (McNemar) on the same set
 ```
@@ -65,7 +66,7 @@ Package `src/tariff_classifier/`:
 | `domain/` | Domain types (`HTSCode`, rulings, results) and own `Protocol` interfaces | Import database, HTTP, LangChain or LLM code |
 | `ingestion/` | Parse, chunk, embed, store; enforce the test-set exclusion | Answer questions |
 | `retrieval/` | Search as LangChain `BaseRetriever` (vector → hybrid → rerank) | Generate answers |
-| `rag/` | `classify_product` use case: retrieve, prompt, validate (Pydantic), cite | Depend on a concrete database |
+| `rag/` | `classify_product` use case: retrieve, prompt, validate (Pydantic), cite. Holds the LLM-only classifier (stage 4), the answer schema and HTS check, prices and cost, and optional Langfuse tracing | Depend on a concrete database; import `evaluation/` or `sources/` |
 | `agent/` | Tool-using agent (stage 9) | — |
 | `api/` | FastAPI layer (stage 8) | Hold business rules |
 | `sources/` | Network adapters for CBP CROSS and USITC HTS, the citation-following collector, the manifest and coverage report. Tests use `httpx.MockTransport`, never the network | Be imported by `rag/` or `retrieval/` at query time |
