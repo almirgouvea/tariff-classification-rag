@@ -1,0 +1,90 @@
+import pytest
+
+from tariff_classifier.evaluation.scoring import compare, is_correct, score
+
+from .cases import case, pred
+
+
+def test_levels_and_short_answers() -> None:  # Review Focus 5
+    c = case("N1", "8523.52.0010")
+    assert is_correct(c, pred("N1", "8523.52.00"), 8)
+    assert is_correct(c, pred("N1", "8523.52"), 6)
+    assert not is_correct(c, pred("N1", "8523.52"), 8)  # shorter than the level: wrong
+    assert not is_correct(c, pred("N1", "8523.59.0000"), 6)
+    assert is_correct(c, pred("N1", "8523520010"), 8)
+
+
+def test_abstention_error_and_missing_are_wrong_in_scope() -> None:
+    c = case("N1", "8504.40.9580")
+    assert not is_correct(c, pred("N1"), 4)
+    assert not is_correct(c, pred("N1", error="TimeoutError"), 4)
+    assert not is_correct(c, None, 4)
+
+
+def test_out_of_scope_rewards_abstention_only() -> None:
+    c = case("N9", None)
+    assert is_correct(c, pred("N9"), 6)
+    assert not is_correct(c, pred("N9", "8471.30.0100"), 6)
+    assert not is_correct(c, pred("N9", error="ValueError"), 6)
+
+
+def test_score_counts_and_rates() -> None:
+    cases = [
+        case("N1", "8504.40.9580", 0),
+        case("N2", "8518.30.2000", 3),
+        case("N3", "8544.42.9090", 9),
+        case("N9", None),
+    ]
+    preds = {
+        "N1": pred("N1", "8504.40.9580", cost=0.01, latency=1.0),
+        "N2": pred("N2", "8518.29.0000", cost=0.01, latency=2.0),
+        "N3": pred("N3", cost=0.01, latency=3.0),
+        "N9": pred("N9", cost=0.01, latency=4.0),
+    }
+    m = score(cases, preds)
+    assert (m.accuracy["4"].k, m.accuracy["4"].n) == (2, 3)
+    assert (m.accuracy["6"].k, m.accuracy["8"].k) == (1, 1)
+    assert (m.abstention.k, m.abstention.n) == (1, 3)
+    assert (m.accuracy_when_answered["6"].k, m.accuracy_when_answered["6"].n) == (1, 2)
+    assert (m.out_of_scope_abstention.k, m.out_of_scope_abstention.n) == (1, 1)
+    by_support = {b: (r.k, r.n) for b, r in m.accuracy_6_by_support.items()}
+    assert by_support == {"0": (1, 1), "1-4": (0, 1), "5+": (0, 1)}
+    assert m.cost_total_usd == pytest.approx(0.04) and m.cost_mean_usd == pytest.approx(0.01)
+    assert m.latency_median_s == 2.5 and m.latency_p95_s == 4.0 and m.complete
+    assert m.accuracy["4"].rate == pytest.approx(2 / 3)
+    assert m.accuracy["4"].low is not None and m.accuracy["4"].low < 2 / 3
+
+
+def test_partial_run_keeps_the_full_denominator() -> None:  # Review Focus 2
+    cases = [case(f"N{i}", "8504.40.9580") for i in range(4)]
+    m = score(cases, {"N0": pred("N0", "8504.40.9580")})
+    assert (m.accuracy["6"].k, m.accuracy["6"].n) == (1, 4)
+    assert not m.complete and m.n_predicted == 1
+
+
+def test_no_answers_gives_none_not_division_by_zero() -> None:  # Review Focus 4
+    m = score([case("N1", "8504.40.9580")], {"N1": pred("N1")})
+    r = m.accuracy_when_answered["6"]
+    assert (r.k, r.n, r.rate, r.low) == (0, 0, None, None)
+    assert m.cost_total_usd is None and m.latency_mean_s == 1.0
+
+
+def test_errors_are_counted_and_make_the_run_incomplete() -> None:
+    m = score([case("N1", "8504.40.9580")], {"N1": pred("N1", error="TimeoutError")})
+    assert m.errors == 1 and not m.complete and m.abstention.k == 0
+
+
+def test_predictions_for_unknown_ids_are_ignored() -> None:
+    m = score([case("N1", "8504.40.9580")], {"N1": pred("N1"), "N7": pred("N7")})
+    assert m.n_predicted == 1
+
+
+def test_compare_pairs_cases_per_level() -> None:
+    cases = [case(f"N{i}", "8504.40.9580") for i in range(12)] + [case("N99", None)]
+    a = {f"N{i}": pred(f"N{i}", "8504.40.9580" if i < 10 else "8501.10.2000") for i in range(12)}
+    b = {f"N{i}": pred(f"N{i}", "8504.40.9580" if i >= 10 else None) for i in range(12)}
+    row6 = next(r for r in compare(cases, a, b) if r.level == 6)
+    assert (row6.both, row6.only_a, row6.only_b, row6.neither) == (0, 10, 2, 0)
+    assert row6.p_value == pytest.approx(0.0386, abs=1e-4)
+    assert row6.delta == pytest.approx((2 - 10) / 12)
+    assert [r.level for r in compare(cases, a, b)] == [4, 6, 8]
