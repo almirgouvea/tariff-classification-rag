@@ -1,0 +1,13 @@
+{
+  "run_id": "20261209-001719-always-abstain-test",
+  "classifier": "always-abstain",
+  "config": {},
+  "config_sha256": "44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a",
+  "set_name": "test",
+  "set_sha256": "895a602f786eb0cffe2e6b2fa217e9ebeffc53ccd6b3e63d95aa175f64ddf70e",
+  "commit": "1d594fda3ecc3b39109bf15ebb8996e05f2f9f77",
+  "dirty": false,
+  "started_at": "2026-12-09T00:17:19.648770Z",
+  "finished_at": "2026-12-09T00:17:19.654495Z",
+  "n_cases": 55
+}

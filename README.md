@@ -4,7 +4,7 @@
 
 A RAG assistant that suggests the tariff classification of an imported product and **cites the customs rulings that support it**, so an analyst can check the answer before the goods ship.
 
-> **Status:** stage 2 of 12 is done: 368 chapter 85 rulings collected, and 110 of them held out as dev and test cases. No retrieval or LLM code yet. See the [roadmap](#roadmap).
+> **Status:** stage 3 of 12 is done: 368 chapter 85 rulings collected, 110 of them held out as dev and test cases, and an evaluation harness that scores any classifier against them. No retrieval or LLM code yet. See the [roadmap](#roadmap).
 
 ## The problem
 
@@ -128,6 +128,7 @@ flowchart LR
 | `agent` (stage 9) | Tool-using agent | — |
 | `api` (stage 8) | HTTP, input validation, error responses | Hold business rules |
 | `evalset` | Build the dev and test sets from the collected rulings | Score anything |
+| `evaluation` | Run a classifier over the dev or test set, score it and compare runs | Be imported by `rag`, `retrieval` or `api` |
 | `evals/` | Run the real model against ground truth and compute metrics | Run on every pull request |
 
 **Chain first, agent later:** classification always follows the same steps (search, decide, cite), so it is a fixed chain. An agent is added in stage 9 and kept only if it measurably beats the chain.
@@ -157,7 +158,7 @@ Each stage ends with something working. No improvement is accepted without a num
 | 0 ✅ | Product definition, architecture, repository skeleton and CI | — |
 | 1 ✅ | Download chapter rulings and the HTS, recording source and date of each file | Collection funnel, coverage per heading |
 | 2 ✅ | Hold out dev and test sets (50 + 50 rulings, plus 10 out-of-scope cases) | Candidate funnel, cases per heading |
-| 3 | Evaluation script | Accuracy at 4, 6 and 8 digits |
+| 3 ✅ | Evaluation harness, with two trivial floors | Accuracy at 4, 6 and 8 digits, abstention, cost, latency |
 | 4 | **Baseline:** LLM only, no retrieval, via LangChain, traced in Langfuse | Baseline, cost, latency |
 | 5 | Ingestion pipeline: extract, split by document structure, embed | — |
 | 6 | Vector RAG, comparing 2 embedding models and 2 chunking strategies | Retrieval hit@5, accuracy, cost, citation quality |
@@ -170,14 +171,32 @@ Each stage ends with something working. No improvement is accepted without a num
 
 ## Results
 
-Filled in as each stage is measured. Choices within a stage are compared on the dev set; each row reports the test set once.
+Filled in as each stage is measured. Choices within a stage are compared on the dev set; each row reports the test set once. Each number is shown with its 95% confidence interval.
 
 | Version | Acc. 4-digit | Acc. 6-digit | Acc. 8-digit | Correct citation | Abstention rate | Cost / question | Latency / question |
 | :---- | :----: | :----: | :----: | :----: | :----: | :----: | :----: |
+| Always abstain (floor) | 0% [0–7.1] | 0% [0–7.1] | 0% [0–7.1] | — | 100% | $0 | < 1 ms |
+| Most common code, 8518.90.8100 (floor) | 2% [0.4–10.5] | 2% [0.4–10.5] | 2% [0.4–10.5] | — | 0% | $0 | < 1 ms |
 | LLM only (baseline) | | | | — | | | |
 | Vector RAG | | | | | | | |
 | Hybrid + rerank | | | | | | | |
 | Agent with tools | | | | | | | |
+
+### How the numbers are measured
+
+```bash
+uv run python -m tariff_classifier.evaluation run --classifier most-common          # dev set
+uv run python -m tariff_classifier.evaluation run --classifier most-common --set test
+uv run python -m tariff_classifier.evaluation report RUN_ID                         # recompute from the files
+uv run python -m tariff_classifier.evaluation compare RUN_A RUN_B                   # paired, case by case
+```
+
+- **Accuracy at 4, 6 and 8 digits** counts all 50 in-scope cases of a set. A correct answer must have at least that many digits and agree up to them; an abstention, a shorter code or a failed call counts as wrong. A system therefore cannot look better by answering less. Abstention rate and accuracy on answered cases are reported beside it.
+- **Out-of-scope cases** (5 per set) are right only when the system abstains. Both floors show why this is measured separately: "always abstain" gets 5 of 5 and "most common code" gets 0 of 5.
+- **Evidence in the index:** 6-digit accuracy is also split by how many rulings of the case's heading stay in the index (0, 1–4, 5 or more), to show whether the system only succeeds where a precedent exists.
+- **Uncertainty:** with 50 cases, a 95% Wilson interval is about ±14 points around 50%. Two configurations are therefore compared on the same cases with an exact McNemar test, which counts only the cases where they disagree and detects much smaller differences than comparing two intervals.
+- **Traceability:** every run is committed in [`evals/runs/`](evals/runs/) with its predictions (ids and codes only), its metrics, the commit of the code and the SHA-256 of the set it used. A run on the test set is refused if the code has uncommitted changes.
+- **The floors:** "most common code" always answers the code most frequent among the rulings left in the index. It scores 1 of 50, which shows that no single code dominates the evaluation sets.
 
 ## Design decisions
 
@@ -217,3 +236,10 @@ Filled in as each stage is measured. Choices within a stage are compared on the 
 | Rulings with several product codes, or codes missing from today's schedule, are not cases | Keep them | One case, one expected code. A code the schedule no longer has could not pass the check that accepts only existing codes |
 | At most 3 cases per requester; one requester's cases stay in one set | Pure proportional sampling | One requester filed 57 of the 247 usable rulings, so without a cap the sets would measure one company's product line. Keeping a requester in one set stops its near-identical products from linking dev to test. Requesters are linked by company-name words only, since shared first names would chain unrelated companies |
 | Name words used by 3 or more other requesters are kept, not redacted | Redact every word of the requester's name | Company names reuse product words (audio, cable, power); redacting them would damage the description |
+| Own evaluation harness in the repository | Langfuse experiments; Ragas, DeepEval or promptfoo | The metric is an exact match of hierarchical codes, which no framework does better. Kept deterministic, offline and unit-tested, so every number in this table comes from files in the repository |
+| An abstention counts as wrong in the headline accuracy | Accuracy on answered cases only; one weighted score | Answering less cannot raise the number. Abstention rate and accuracy on answered cases are shown beside it; a weighted score would need an invented weight |
+| A code shorter than the level counts as wrong at that level | Count it as a partial abstention | An answer of 6 digits does not tell an importer the 8-digit tariff line, so it did not answer at 8 digits |
+| Wilson 95% intervals on every proportion | Bootstrap; no interval | With 50 cases, differences of a few points are noise, and the interval says so. Wilson is exact to compute, needs no random sampling and behaves well near 0% and 100% |
+| Exact McNemar test to compare two runs | Compare two accuracies and their intervals | Both runs answer the same cases, so only the disagreements carry information; the paired test detects much smaller differences |
+| Two trivial floors (always abstain, most common code) | No floor | They show what a number means: a system must beat 2% at 4 digits to know anything about chapter 85 |
+| Runs committed with the code commit and the set's hash; the test set needs committed code | Keep only the final numbers | Every number in this README can be traced to the exact code and cases that produced it, and reproduced |

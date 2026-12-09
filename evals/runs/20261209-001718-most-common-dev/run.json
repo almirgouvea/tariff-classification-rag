@@ -1,0 +1,15 @@
+{
+  "run_id": "20261209-001718-most-common-dev",
+  "classifier": "most-common",
+  "config": {
+    "code": "8518.90.8100"
+  },
+  "config_sha256": "c49354def63233b801daaab0062d61cd5021ca2553c98126a97a1357ec273344",
+  "set_name": "dev",
+  "set_sha256": "034ea708871c661851c71ed4822033db9511a4a001633fc1237fd972f4226473",
+  "commit": "1d594fda3ecc3b39109bf15ebb8996e05f2f9f77",
+  "dirty": false,
+  "started_at": "2026-12-09T00:17:18.778671Z",
+  "finished_at": "2026-12-09T00:17:18.790820Z",
+  "n_cases": 55
+}

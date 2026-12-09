@@ -51,6 +51,9 @@ uv run python -m tariff_classifier.sources fetch-hts        # HTS ch. 85 + basic
 uv run python -m tariff_classifier.sources collect-rulings  # seeds in data/raw/cross_search + citations (network)
 uv run python -m tariff_classifier.sources coverage         # rebuild data/manifest from disk only
 uv run python -m tariff_classifier.evalset build            # select, draft and publish the dev/test sets (reads data/raw)
+uv run python -m tariff_classifier.evaluation run --classifier NAME [--set test]  # score a classifier; writes evals/runs/<id>/
+uv run python -m tariff_classifier.evaluation report RUN_ID      # recompute a run's metrics from its files
+uv run python -m tariff_classifier.evaluation compare RUN_A RUN_B  # paired comparison (McNemar) on the same set
 ```
 
 ## Architecture
@@ -67,6 +70,7 @@ Package `src/tariff_classifier/`:
 | `api/` | FastAPI layer (stage 8) | Hold business rules |
 | `sources/` | Network adapters for CBP CROSS and USITC HTS, the citation-following collector, the manifest and coverage report. Tests use `httpx.MockTransport`, never the network | Be imported by `rag/` or `retrieval/` at query time |
 | `evalset/` | Offline: select, draft, redact and publish the dev and test sets and `evals/index_exclusions.csv` from the manifest and raw rulings; `evals/review.csv` holds the author's review | Be imported by `rag/` or `retrieval/` |
+| `evaluation/` | Run a classifier (a function: description -> `Classification`) over `evals/dev.jsonl` or `test.jsonl`, score it (abstention counts as wrong; Wilson intervals), compare runs (McNemar), keep runs in `evals/runs/`. Classifiers are registered by name in `evaluation/registry.py` | Be imported by `rag/`, `retrieval/` or `api/` |
 | `config.py` | `Settings` from environment (`pydantic-settings`, keys as `SecretStr`) | — |
 | `db.py` | Connection and `check_health` | — |
 
@@ -83,4 +87,4 @@ Model and retrieval use LangChain's interfaces (`BaseChatModel`, `BaseRetriever`
 
 ## Current stage
 
-Stages 0 (foundation), 1 (data collection) and 2 (evaluation sets) are done. Stage 1 committed `data/manifest/` (rulings.csv, hts.json, coverage.md); raw files stay local. The corpus has 368 kept NY chapter 85 rulings from 2025 on. Stage 2 published `evals/dev.jsonl` and `evals/test.jsonl` (50 in-scope chapter 85 cases and 5 out-of-scope cases from chapters 84/90 each, expected code `null` for out-of-scope) and `evals/index_exclusions.csv` (118 rulings), and settled rule 5: cited precedents stay in the index. Next: stage 3, the scoring script (accuracy at 4, 6 and 8 digits, abstention), run on the dev set.
+Stages 0 (foundation), 1 (data collection), 2 (evaluation sets) and 3 (evaluation harness) are done. The corpus has 368 kept NY chapter 85 rulings from 2025 on; `evals/dev.jsonl` and `evals/test.jsonl` hold 55 cases each (50 chapter 85, 5 out of scope from chapters 84/90), and `evals/index_exclusions.csv` lists the 118 rulings the index must never contain. Stage 3 added `tariff_classifier.evaluation` and two trivial floors (always abstain; most common code, 2% at 4 digits on test). Next: stage 4, the LLM-only baseline via LangChain, traced in Langfuse, registered as a classifier in `evaluation/registry.py` and returning `Classification` with its cost.
