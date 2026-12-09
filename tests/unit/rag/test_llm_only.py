@@ -115,3 +115,34 @@ def test_structured_model_builds_offline_and_hides_the_key() -> None:
 
     model = build_structured_model(SecretStr("sk-ant-LEAK-3"))
     assert "LEAK" not in repr(model) and "LEAK" not in str(model)
+
+
+def test_answer_cut_at_max_tokens_is_unparsable_even_if_repaired() -> None:
+    # LangChain repairs partial JSON, so a cut answer can still parse: it must not count.
+    model = _fake(_answer("8517.62.0090"), raw=_raw("max_tokens"))
+    result = _classifier(model)("a router")
+    assert result.code is None and result.abstain_reason == "unparsable"
+    assert result.cost_usd == pytest.approx(COST)
+
+
+def test_real_structured_chain_repairs_a_cut_answer_and_reports_the_stop_reason(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from langchain_anthropic import ChatAnthropic
+    from langchain_core.outputs import ChatGeneration, ChatResult
+    from pydantic import SecretStr
+
+    from tariff_classifier.rag.llm_only import build_structured_model
+
+    def generate(self: Any, messages: Any, *args: Any, **kwargs: Any) -> ChatResult:
+        message = AIMessage(
+            content='{"code": "8517.62.0090", "rationale": "A smartphone is a mach',
+            usage_metadata=USAGE,
+            response_metadata={"stop_reason": "max_tokens"},
+        )
+        return ChatResult(generations=[ChatGeneration(message=message)])
+
+    monkeypatch.setattr(ChatAnthropic, "_generate", generate)
+    result = _classifier(build_structured_model(SecretStr("sk-ant-test")))("a smartphone")
+    assert result.code is None and result.abstain_reason == "unparsable"
+    assert result.cost_usd == pytest.approx(COST)

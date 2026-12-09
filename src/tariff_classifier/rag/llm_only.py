@@ -24,7 +24,7 @@ StructuredModel = Runnable[list[BaseMessage], dict[str, Any]]
 
 MODEL = "claude-haiku-5-5"
 EFFORT = "medium"  # the model's default, written out so run.json records it
-MAX_TOKENS = 4096  # room for thinking plus the JSON answer; a cut answer is unparsable
+MAX_TOKENS = 4096  # room for thinking plus the JSON answer; a cut answer never counts
 STRUCTURED_OUTPUT: Final[Literal["json_schema"]] = "json_schema"
 
 
@@ -64,12 +64,16 @@ class LlmOnlyClassifier:
             usage["output_tokens"] if usage else None,
         )
         parsed = result.get("parsed")
+        stop_reason = (
+            raw.response_metadata.get("stop_reason") if isinstance(raw, AIMessage) else None
+        )
         outcome: HTSCode | AbstainReason
-        if not isinstance(parsed, LlmAnswer):
-            refused = isinstance(raw, AIMessage) and (
-                raw.response_metadata.get("stop_reason") == "refusal"
-            )
-            outcome = "refused" if refused else "unparsable"
+        if stop_reason == "refusal":
+            outcome = "refused"
+        elif stop_reason == "max_tokens" or not isinstance(parsed, LlmAnswer):
+            # LangChain repairs partial JSON, so an answer cut at max_tokens may still parse:
+            # whatever it holds was never finished, so it does not count.
+            outcome = "unparsable"
         else:
             outcome = resolve_code(parsed.code, self._valid_codes)
         if isinstance(outcome, HTSCode):
