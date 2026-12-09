@@ -1,0 +1,46 @@
+"""The answer an LLM must give, and the rule that turns its code into an accepted HTS code.
+
+A code counts only if it exists in the HTS (CLAUDE.md security rules): the model can name
+any string, and an invented code must never reach a user as an answer.
+"""
+
+from pydantic import BaseModel, ConfigDict, Field
+
+from tariff_classifier.domain.models import AbstainReason, HTSCode
+
+_SEPARATORS = str.maketrans("", "", ". -")
+
+
+class LlmAnswer(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    code: str | None = Field(
+        description=(
+            "The 10-digit US HTS code in chapter 85 that classifies the product, "
+            "or null when the product does not belong in chapter 85."
+        )
+    )
+    rationale: str = Field(description="One or two sentences explaining the choice.")
+
+
+def resolve_code(raw: str | None, valid_codes: frozenset[str]) -> HTSCode | AbstainReason:
+    """The accepted code, or why there is none.
+
+    `valid_codes` holds the 8- and 10-digit chapter 85 lines of the HTS. A 10-digit code whose
+    statistical suffix does not exist keeps its 8-digit line when that line exists: scoring
+    stops at 8 digits, and the line itself is real.
+    """
+    if raw is None or not raw.strip():
+        return "out_of_scope"
+    digits = raw.strip().translate(_SEPARATORS)
+    if not digits.isascii() or not digits.isdigit():
+        return "invalid_code"
+    if not digits.startswith("85"):
+        return "out_of_scope"
+    if len(digits) == 10 and digits in valid_codes:
+        return HTSCode(digits=digits)
+    if len(digits) == 10 and digits[:8] in valid_codes:
+        return HTSCode(digits=digits[:8])
+    if len(digits) == 8 and digits in valid_codes:
+        return HTSCode(digits=digits)
+    return "invalid_code"
