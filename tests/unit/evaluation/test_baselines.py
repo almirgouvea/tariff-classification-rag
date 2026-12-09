@@ -3,7 +3,7 @@ from pathlib import Path
 import pytest
 
 from tariff_classifier.evaluation.baselines import always_abstain, most_common_code, read_exclusions
-from tariff_classifier.evaluation.registry import CLASSIFIERS
+from tariff_classifier.evaluation.registry import CLASSIFIERS, FactoryContext
 from tariff_classifier.sources.manifest import write_rulings_csv
 
 from ..evalset.rows import manifest_row
@@ -24,12 +24,10 @@ def test_always_abstain() -> None:
 
 def test_baselines_report_a_cost_of_zero(tmp_path: Path) -> None:
     assert always_abstain("anything").cost_usd == 0.0
-    data_dir, evals_dir = tmp_path / "data", tmp_path / "evals"
+    data_dir = tmp_path / "data"
     write_rulings_csv(ROWS, data_dir / "manifest" / "rulings.csv")
-    evals_dir.mkdir()
-    (evals_dir / "index_exclusions.csv").write_text("ruling_number,reason\n", encoding="utf-8")
-    classify, _ = CLASSIFIERS["most-common"](data_dir, evals_dir)
-    assert classify("x").cost_usd == 0.0
+    classifier = CLASSIFIERS["most-common"](_context(data_dir))
+    assert classifier.classify("x").cost_usd == 0.0
 
 
 def test_most_common_code_uses_only_index_rulings() -> None:
@@ -48,13 +46,22 @@ def test_read_exclusions_tolerates_a_bom(tmp_path: Path) -> None:
     assert read_exclusions(path) == {"N5", "N7"}
 
 
+def _context(data_dir: Path, excluded: frozenset[str] = frozenset()) -> FactoryContext:
+    return FactoryContext(data_dir, excluded, "20261209-120000-x-dev", "dev")
+
+
 def test_registry_builds_most_common_with_its_code_in_config(tmp_path: Path) -> None:
-    data_dir, evals_dir = tmp_path / "data", tmp_path / "evals"
+    data_dir = tmp_path / "data"
     write_rulings_csv(ROWS, data_dir / "manifest" / "rulings.csv")
-    evals_dir.mkdir()
-    (evals_dir / "index_exclusions.csv").write_text("ruling_number,reason\n", encoding="utf-8")
-    classify, config = CLASSIFIERS["most-common"](data_dir, evals_dir)
-    assert config == {"code": "8544.42.9090"}
-    assert str(classify("x").code) == "8544.42.9090"
-    abstain, abstain_config = CLASSIFIERS["always-abstain"](data_dir, evals_dir)
-    assert abstain("x").code is None and abstain_config == {}
+    most_common = CLASSIFIERS["most-common"](_context(data_dir))
+    assert most_common.config == {"code": "8544.42.9090"}
+    assert str(most_common.classify("x").code) == "8544.42.9090"
+    abstain = CLASSIFIERS["always-abstain"](_context(data_dir))
+    assert abstain.classify("x").code is None and abstain.config == {}
+
+
+def test_registry_builds_most_common_from_the_context_exclusions(tmp_path: Path) -> None:
+    data_dir = tmp_path / "data"
+    write_rulings_csv(ROWS, data_dir / "manifest" / "rulings.csv")
+    classifier = CLASSIFIERS["most-common"](_context(data_dir, frozenset({"N5"})))
+    assert classifier.config == {"code": "8518.90.8100"}

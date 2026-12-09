@@ -8,8 +8,8 @@ import pytest
 
 from tariff_classifier.domain.models import Classification, HTSCode
 from tariff_classifier.evaluation.cli import main
-from tariff_classifier.evaluation.registry import CLASSIFIERS, Factory
-from tariff_classifier.evaluation.runner import Classify, file_sha256
+from tariff_classifier.evaluation.registry import CLASSIFIERS, Classifier, Factory, FactoryContext
+from tariff_classifier.evaluation.runner import RunError, file_sha256
 
 from .cases import case
 
@@ -21,23 +21,23 @@ REMINDER = "rule 9: the test set only reports a configuration already chosen"
 
 
 def _perfect(config: dict[str, str] | None = None) -> Factory:
-    def factory(data_dir: Path, evals_dir: Path) -> tuple[Classify, dict[str, str]]:
+    def factory(context: FactoryContext) -> Classifier:
         def classify(text: str) -> Classification:
             code = ANSWERS[text]
             return Classification(code=HTSCode.parse(code) if code else None, cost_usd=0.001)
 
-        return classify, dict(config or {})
+        return Classifier(classify, dict(config or {}))
 
     return factory
 
 
-def _boom(data_dir: Path, evals_dir: Path) -> tuple[Classify, dict[str, str]]:
+def _boom(context: FactoryContext) -> Classifier:
     def classify(text: str) -> Classification:
         if "N2" in text:
             raise RuntimeError("api key sk-secret-123 rejected")
         return Classification(code=None)
 
-    return classify, {}
+    return Classifier(classify, {})
 
 
 @pytest.fixture
@@ -47,6 +47,9 @@ def evals(tmp_path: Path) -> Path:
     for name, cases in (("dev", DEV), ("test", TEST)):
         text = "".join(c.model_dump_json() + "\n" for c in cases)
         (evals / f"{name}.jsonl").write_text(text, encoding="utf-8")
+    (evals / "index_exclusions.csv").write_text(
+        "ruling_number,reason\nN000001,dev_case\n", encoding="utf-8"
+    )
     return evals
 
 
@@ -247,13 +250,99 @@ def test_compare_refuses_an_incomplete_run(evals: Path, capsys: pytest.CaptureFi
 
 
 def test_report_prints_abstain_reasons(evals: Path, capsys: pytest.CaptureFixture[str]) -> None:
-    def factory(data_dir: Path, evals_dir: Path) -> tuple[Classify, dict[str, str]]:
+    def factory(context: FactoryContext) -> Classifier:
         def classify(text: str) -> Classification:
             return Classification(code=None, abstain_reason="out_of_scope")
 
-        return classify, {}
+        return Classifier(classify, {})
 
     assert run(evals, "run", "--classifier", "oos", classifiers={"oos": factory}) == 0
     out = capsys.readouterr().out
     assert "abstain reasons (out of scope): out_of_scope 1" in out
     assert "abstain reasons (in scope): out_of_scope 2" in out
+
+
+def test_factory_gets_context_without_the_evaluation_dir(evals: Path) -> None:
+    seen: list[FactoryContext] = []
+
+    def factory(context: FactoryContext) -> Classifier:
+        seen.append(context)
+        return Classifier(lambda text: Classification(code=None), {})
+
+    assert run(evals, "run", "--classifier", "rec", classifiers={"rec": factory}) == 0
+    [ctx] = seen
+    assert ctx.run_id == "20261209-120000-rec-dev" and ctx.set_name == "dev"
+    assert ctx.index_exclusions == frozenset({"N000001"})
+    assert ctx.data_dir == evals.parent / "data"
+    assert not hasattr(ctx, "evals_dir")
+
+
+def test_run_id_is_printed_before_the_first_case(
+    evals: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    def factory(context: FactoryContext) -> Classifier:
+        def classify(text: str) -> Classification:
+            print("CLASSIFY")
+            return Classification(code=None)
+
+        return Classifier(classify, {})
+
+    assert run(evals, "run", "--classifier", "loud", classifiers={"loud": factory}) == 0
+    out = capsys.readouterr().out
+    assert out.index("run 20261209-120000-loud-dev") < out.index("CLASSIFY")
+
+
+def _closing(closed: list[str], interrupt_on: str | None = None) -> Factory:
+    def factory(context: FactoryContext) -> Classifier:
+        def classify(text: str) -> Classification:
+            if interrupt_on and interrupt_on in text:
+                raise KeyboardInterrupt
+            return Classification(code=None)
+
+        return Classifier(classify, {}, close=lambda: closed.append(context.run_id))
+
+    return factory
+
+
+def test_close_is_called_after_a_run(evals: Path) -> None:
+    closed: list[str] = []
+    assert run(evals, "run", "--classifier", "c", classifiers={"c": _closing(closed)}) == 0
+    assert closed == ["20261209-120000-c-dev"]
+
+
+def test_close_is_called_on_ctrl_c_and_the_run_resumes(evals: Path) -> None:
+    closed: list[str] = []
+    with pytest.raises(KeyboardInterrupt):
+        run(evals, "run", "--classifier", "c", classifiers={"c": _closing(closed, "N2")})
+    run_id = "20261209-120000-c-dev"
+    assert closed == [run_id]
+    lines = (evals / "runs" / run_id / "predictions.jsonl").read_text(encoding="utf-8")
+    assert [json.loads(line)["id"] for line in lines.splitlines()] == ["N1"]
+    later = datetime(2026, 12, 9, 13, 0, 0, tzinfo=UTC)
+    code = run(
+        evals,
+        "run",
+        "--classifier",
+        "c",
+        "--resume",
+        run_id,
+        classifiers={"c": _closing(closed)},
+        now=later,
+    )
+    assert code == 0 and closed == [run_id, run_id]
+
+
+def test_failing_factory_leaves_no_run_directory(
+    evals: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    def factory(context: FactoryContext) -> Classifier:
+        raise RunError("ANTHROPIC_API_KEY is not set: add it to .env")
+
+    assert run(evals, "run", "--classifier", "llm", classifiers={"llm": factory}) == 1
+    assert "ANTHROPIC_API_KEY" in capsys.readouterr().err
+    assert not (evals / "runs").exists() or not any((evals / "runs").iterdir())
+
+
+def test_missing_index_exclusions_exits_2(evals: Path) -> None:
+    (evals / "index_exclusions.csv").unlink()
+    assert run(evals, "run", "--classifier", "perfect") == 2
