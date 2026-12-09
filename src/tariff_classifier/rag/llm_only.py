@@ -1,0 +1,58 @@
+"""Classify a product with an LLM alone, no retrieval: the baseline the RAG stages must beat.
+
+Once the provider has answered, the call is billed, so the classifier never raises after
+that point: a refusal, an unreadable answer or an invented code becomes an abstention that
+still carries the cost. Errors before an answer (network, authentication, rate limits after
+the SDK's retries) propagate, and the run records them as failures to retry.
+"""
+
+from typing import Any
+
+from langchain_core.messages import AIMessage, BaseMessage
+from langchain_core.runnables import Runnable, RunnableConfig
+
+from tariff_classifier.domain.models import AbstainReason, Classification, HTSCode
+from tariff_classifier.rag.answer import LlmAnswer, resolve_code
+from tariff_classifier.rag.pricing import Price, cost_usd
+from tariff_classifier.rag.prompt import build_messages
+
+# What chat_model.with_structured_output(LlmAnswer, method="json_schema", include_raw=True)
+# returns: {"raw": AIMessage, "parsed": LlmAnswer | None, "parsing_error": exception | None}.
+StructuredModel = Runnable[list[BaseMessage], dict[str, Any]]
+
+
+class LlmOnlyClassifier:
+    def __init__(
+        self,
+        model: StructuredModel,
+        *,
+        valid_codes: frozenset[str],
+        price: Price,
+        invoke_config: RunnableConfig | None = None,
+    ) -> None:
+        self._model = model
+        self._valid_codes = valid_codes
+        self._price = price
+        self._invoke_config = invoke_config
+
+    def __call__(self, description: str) -> Classification:
+        result = self._model.invoke(build_messages(description), config=self._invoke_config)
+        raw = result.get("raw")
+        usage = raw.usage_metadata if isinstance(raw, AIMessage) else None
+        cost = cost_usd(
+            self._price,
+            usage["input_tokens"] if usage else None,
+            usage["output_tokens"] if usage else None,
+        )
+        parsed = result.get("parsed")
+        outcome: HTSCode | AbstainReason
+        if not isinstance(parsed, LlmAnswer):
+            refused = isinstance(raw, AIMessage) and (
+                raw.response_metadata.get("stop_reason") == "refusal"
+            )
+            outcome = "refused" if refused else "unparsable"
+        else:
+            outcome = resolve_code(parsed.code, self._valid_codes)
+        if isinstance(outcome, HTSCode):
+            return Classification(code=outcome, cost_usd=cost)
+        return Classification(code=None, abstain_reason=outcome, cost_usd=cost)
