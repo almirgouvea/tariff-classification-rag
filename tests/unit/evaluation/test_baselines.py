@@ -22,6 +22,16 @@ def test_always_abstain() -> None:
     assert always_abstain("anything").code is None
 
 
+def test_baselines_report_a_cost_of_zero(tmp_path: Path) -> None:
+    assert always_abstain("anything").cost_usd == 0.0
+    data_dir, evals_dir = tmp_path / "data", tmp_path / "evals"
+    write_rulings_csv(ROWS, data_dir / "manifest" / "rulings.csv")
+    evals_dir.mkdir()
+    (evals_dir / "index_exclusions.csv").write_text("ruling_number,reason\n", encoding="utf-8")
+    classify, _ = CLASSIFIERS["most-common"](data_dir, evals_dir)
+    assert classify("x").cost_usd == 0.0
+
+
 def test_most_common_code_uses_only_index_rulings() -> None:
     assert str(most_common_code(ROWS, excluded={"N5"})) == "8518.90.8100"  # tie 2-2: smallest
     assert str(most_common_code(ROWS, excluded=set())) == "8544.42.9090"

@@ -9,7 +9,7 @@ from tariff_classifier.domain.models import Classification, HTSCode
 
 
 def always_abstain(description: str) -> Classification:
-    return Classification(code=None)
+    return Classification(code=None, cost_usd=0.0)
 
 
 def most_common_code(manifest: Sequence[Mapping[str, str]], excluded: Collection[str]) -> HTSCode:

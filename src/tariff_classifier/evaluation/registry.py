@@ -21,7 +21,7 @@ def _most_common(data_dir: Path, evals_dir: Path) -> tuple[Classify, dict[str, s
     code = most_common_code(manifest, read_exclusions(evals_dir / "index_exclusions.csv"))
 
     def classify(description: str) -> Classification:
-        return Classification(code=code)
+        return Classification(code=code, cost_usd=0.0)
 
     return classify, {"code": str(code)}
 
