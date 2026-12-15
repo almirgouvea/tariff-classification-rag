@@ -165,7 +165,7 @@ Each stage ends with something working. No improvement is accepted without a num
 | 1 ✅ | Download chapter rulings and the HTS, recording source and date of each file | Collection funnel, coverage per heading |
 | 2 ✅ | Hold out dev and test sets (50 + 50 rulings, plus 10 out-of-scope cases) | Candidate funnel, cases per heading |
 | 3 ✅ | Evaluation harness, with two trivial floors | Accuracy at 4, 6 and 8 digits, abstention, cost, latency |
-| 4 | **Baseline:** LLM only (Claude Haiku 5.5), no retrieval, via LangChain, traced in Langfuse | Baseline, cost, latency |
+| 4 ✅ | **Baseline:** LLM only (Claude Haiku 5.5), no retrieval, via LangChain, traced in Langfuse | Baseline, cost, latency |
 | 5 | Ingestion pipeline: extract, split by document structure, embed | — |
 | 6 | Vector RAG, comparing 2 embedding models and 2 chunking strategies | Retrieval hit@5, accuracy, cost, citation quality |
 | 7 | Hybrid search and reranking | With vs. without reranking |
@@ -183,7 +183,7 @@ Filled in as each stage is measured. Choices within a stage are compared on the 
 | :---- | :----: | :----: | :----: | :----: | :----: | :----: | :----: |
 | Always abstain (floor) | 0% [0–7.1] | 0% [0–7.1] | 0% [0–7.1] | — | 100% | $0 | < 1 ms |
 | Most common code, 8518.90.8100 (floor) | 2% [0.4–10.5] | 2% [0.4–10.5] | 2% [0.4–10.5] | — | 0% | $0 | < 1 ms |
-| LLM only (baseline) | | | | — | | | |
+| LLM only, Claude Haiku 5.5 (baseline) | 46% [33.0–59.6] | 42% [29.4–55.8] | 32% [20.8–45.8] | — | 42% | $0.0004 | 4.5 s median, 6.5 s p95 |
 | Vector RAG | | | | | | | |
 | Hybrid + rerank | | | | | | | |
 | Agent with tools | | | | | | | |
@@ -205,6 +205,7 @@ uv run python -m tariff_classifier.evaluation compare RUN_A RUN_B               
 - **Abstain reasons:** a classifier says why it gave no code: `out_of_scope` (the product is not in chapter 85), `invalid_code` (the model named a code the HTS does not have), `refused` or `unparsable`. The report counts them for in-scope and out-of-scope cases. An out-of-scope case is right whenever no code comes out, since that is what a user gets; the counts show when that happened for another reason than the model saying "not chapter 85".
 - **Cost** is computed from the token counts the provider reports, at the list price recorded in the run's configuration; an answer that was billed but abstained still counts its cost.
 - **The floors:** "most common code" always answers the code most frequent among the rulings left in the index. It scores 1 of 50, which shows that no single code dominates the evaluation sets.
+- **The LLM-only baseline** beats the most-common floor on every level (McNemar p < 0.001 at 4, 6 and 8 digits). When it gives a valid code it is usually right (72% at 6 digits on test), but 20 of its 21 in-scope abstentions on test are codes the HTS does not have. On the dev set, 8 of 15 such codes had the right first 6 digits, and some were lines from older HTS editions (8539.50, split in 2022). Without retrieval the model knows the product but not the current schedule; that is what retrieval has to fix. On the dev set it scored 48% [34.8–61.5] at 6 digits.
 
 ## Design decisions
 
