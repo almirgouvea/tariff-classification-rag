@@ -24,6 +24,7 @@ from tariff_classifier.evaluation.registry import (
     K_PROMPT,
     Classifier,
     FactoryContext,
+    OpenRetriever,
     make_rag_vector,
     open_retriever,
 )
@@ -33,6 +34,7 @@ from tariff_classifier.rag import tracing
 from tariff_classifier.rag.answer import RagAnswer
 from tariff_classifier.rag.llm_only import StructuredModel
 from tariff_classifier.rag.prompt import rag_prompt_sha256
+from tariff_classifier.retrieval.search import DEFAULT_SEARCH, SearchSpec
 from tariff_classifier.retrieval.vector import Sources, StoredCollection
 
 DB_URL = "postgresql://user:pg-LEAK-0@localhost:5432/customs"
@@ -122,13 +124,17 @@ class Fixed(BaseRetriever):
 
 
 def _fake_open(
-    stored: StoredCollection, seen: list[tuple[str, Sources, int]] | None = None
-) -> Callable[[str, Sources, int], tuple[BaseRetriever, StoredCollection, EmbeddingSpec]]:
+    stored: StoredCollection,
+    seen: list[tuple[str, Sources, int]] | None = None,
+    searches: list[SearchSpec] | None = None,
+) -> OpenRetriever:
     def open_fake(
-        collection: str, sources: Sources, k: int
+        collection: str, sources: Sources, k: int, search: SearchSpec = DEFAULT_SEARCH
     ) -> tuple[BaseRetriever, StoredCollection, EmbeddingSpec]:
         if seen is not None:
             seen.append((collection, sources, k))
+        if searches is not None:
+            searches.append(search)
         return Fixed(), stored, VOYAGE_SPEC
 
     return open_fake
@@ -155,7 +161,9 @@ def _model(
     return build
 
 
-def _context(data_dir: Path, sources: Sources = "all") -> FactoryContext:
+def _context(
+    data_dir: Path, sources: Sources = "all", search: SearchSpec = DEFAULT_SEARCH
+) -> FactoryContext:
     return FactoryContext(
         data_dir,
         frozenset(),
@@ -163,6 +171,7 @@ def _context(data_dir: Path, sources: Sources = "all") -> FactoryContext:
         "dev",
         collection=COLLECTION,
         sources=sources,
+        search=search,
     )
 
 
@@ -277,4 +286,41 @@ def test_database_error_after_connecting_is_a_run_error_without_secrets(
     with pytest.raises(RunError) as excinfo:
         make_rag_vector(_settings, _model(), opener)(_context(data_dir))
     assert str(excinfo.value) == "database error (InsufficientPrivilege)"
+    assert "LEAK" not in "".join(traceback.format_exception(excinfo.value))
+
+
+def test_default_rag_vector_config_is_unchanged(data_dir: Path) -> None:
+    seen_model: list[Any] = []
+    factory = make_rag_vector(_settings, _model(seen_model), _fake_open(_stored()))
+    classifier = factory(_context(data_dir))
+    classifier.classify("a router")
+    assert set(classifier.config) == CONFIG_KEYS  # the stage-6 keys: same config hash
+    assert seen_model[0][1]["langfuse_tags"] == ["rag-vector", "dev", COLLECTION]
+
+
+def test_rag_vector_records_the_variant(data_dir: Path) -> None:
+    searches: list[SearchSpec] = []
+    seen_model: list[Any] = []
+    hybrid = SearchSpec(search="hybrid", rerank="nvidia")
+    factory = make_rag_vector(
+        _settings, _model(seen_model), _fake_open(_stored(), searches=searches)
+    )
+    classifier = factory(_context(data_dir, search=hybrid))
+    classifier.classify("a router")
+    assert searches == [hybrid]
+    assert classifier.config["search"] == "hybrid" and classifier.config["rerank"] == "nvidia"
+    assert seen_model[0][1]["langfuse_tags"] == ["rag-vector", "dev", COLLECTION, "hybrid+nvidia"]
+
+
+def test_missing_reranker_key_is_a_run_error_without_secrets(
+    data_dir: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    settings = _settings()  # no NVIDIA key; the others hold LEAK markers
+    monkeypatch.setattr(registry, "connect_readonly", lambda url: _fake_conn())
+    monkeypatch.setattr(registry, "read_collection", lambda conn, name: _stored())
+    opener = partial(open_retriever, load_settings=lambda: settings)
+    factory = make_rag_vector(lambda: settings, _model(), opener)
+    with pytest.raises(RunError) as excinfo:
+        factory(_context(data_dir, search=SearchSpec(rerank="nvidia")))
+    assert "NVIDIA_API_KEY" in str(excinfo.value)
     assert "LEAK" not in "".join(traceback.format_exception(excinfo.value))

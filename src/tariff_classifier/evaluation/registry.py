@@ -10,7 +10,7 @@ import sys
 from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Final, Literal
+from typing import Final, Literal, Protocol
 
 import psycopg
 from langchain_core.retrievers import BaseRetriever
@@ -38,8 +38,14 @@ from tariff_classifier.rag.prompt import prompt_sha256, rag_prompt_sha256
 from tariff_classifier.rag.tracing import langfuse_tracing
 from tariff_classifier.rag.vector_rag import VectorRagClassifier
 from tariff_classifier.retrieval.errors import RetrievalError
+from tariff_classifier.retrieval.rerank import RERANK_PRICES, build_reranker
+from tariff_classifier.retrieval.search import (
+    DEFAULT_SEARCH,
+    SearchSpec,
+    compose_retriever,
+    search_config,
+)
 from tariff_classifier.retrieval.vector import (
-    PgVectorRetriever,
     Sources,
     StoredCollection,
     connect_readonly,
@@ -60,6 +66,7 @@ class FactoryContext:
     set_name: Literal["dev", "test"]
     collection: str | None = None  # rag-vector only
     sources: Sources = "all"
+    search: SearchSpec = DEFAULT_SEARCH  # rag-vector only
 
 
 @dataclass(frozen=True)
@@ -119,16 +126,21 @@ def _load_settings(load: Callable[[], Settings]) -> Settings:
         ) from None
 
 
-# A retriever over one collection, the collection as stored, and its embedding model.
-OpenRetriever = Callable[[str, Sources, int], tuple[BaseRetriever, StoredCollection, EmbeddingSpec]]
+class OpenRetriever(Protocol):
+    """A retriever over one collection, the collection as stored, and its embedding model."""
+
+    def __call__(
+        self, collection: str, sources: Sources, k: int, search: SearchSpec = ...
+    ) -> tuple[BaseRetriever, StoredCollection, EmbeddingSpec]: ...
 
 
 def open_retriever(
     collection: str,
     sources: Sources,
     k: int,
+    search: SearchSpec = DEFAULT_SEARCH,
     load_settings: Callable[[], Settings] = Settings,
-) -> tuple[PgVectorRetriever, StoredCollection, EmbeddingSpec]:
+) -> tuple[BaseRetriever, StoredCollection, EmbeddingSpec]:
     """A read-only retriever over `collection`, using the embedding model it was built with."""
     settings = _load_settings(load_settings)
     url = settings.database_url
@@ -137,19 +149,21 @@ def open_retriever(
             stored = read_collection(conn, collection)
         spec = spec_for_model_id(stored.embedding_model)
         embeddings = build_embeddings(spec, settings)
+        retriever = compose_retriever(
+            search,
+            connect=lambda: connect_readonly(url),
+            collection=collection,
+            embedding_model=stored.embedding_model,
+            embeddings=embeddings,
+            sources=sources,
+            k=k,
+            make_reranker=lambda kind: build_reranker(kind, settings),
+        )
     except (RetrievalError, IngestError) as error:
         raise RunError(str(error)) from None
     except psycopg.Error as error:
         # Server messages can echo connection details: the class name only (rule 7).
         raise RunError(f"database error ({type(error).__name__})") from None
-    retriever = PgVectorRetriever(
-        connect=lambda: connect_readonly(url),
-        collection=collection,
-        embedding_model=stored.embedding_model,
-        embeddings=embeddings,
-        k=k,
-        sources=sources,
-    )
     return retriever, stored, spec
 
 
@@ -208,13 +222,15 @@ def make_rag_vector(
         if settings.anthropic_api_key is None:
             raise RunError("ANTHROPIC_API_KEY is not set: add it to .env")
         valid_codes, hts_sha = _valid_codes(context.data_dir)
-        retriever, stored, spec = open_retriever(context.collection, context.sources, K_PROMPT)
-        price = PRICES[MODEL]
-        tracing = langfuse_tracing(
-            settings,
-            session_id=context.run_id,
-            tags=["rag-vector", context.set_name, context.collection],
+        search = context.search
+        retriever, stored, spec = open_retriever(
+            context.collection, context.sources, K_PROMPT, search
         )
+        price = PRICES[MODEL]
+        tags = ["rag-vector", context.set_name, context.collection]
+        if not search.is_default:
+            tags.append(search.variant)
+        tracing = langfuse_tracing(settings, session_id=context.run_id, tags=tags)
         if tracing is None:
             print("Langfuse keys not set: running without traces", file=sys.stderr)
         classify = VectorRagClassifier(
@@ -223,6 +239,7 @@ def make_rag_vector(
             valid_codes=valid_codes,
             price=price,
             query_price_per_mtok=spec.price_per_mtok,
+            rerank_price_per_mtok=RERANK_PRICES[search.rerank] if search.rerank != "none" else 0.0,
             invoke_config=tracing.config if tracing else None,
         )
         # built_at too: a rebuild with the same inputs still makes new vectors, so resuming
@@ -243,6 +260,7 @@ def make_rag_vector(
             "query_price_per_mtok": str(spec.price_per_mtok),
             "k": str(K_PROMPT),
             "sources": context.sources,
+            **search_config(search),
         }
         return Classifier(classify, config, tracing.close if tracing else _nothing)
 

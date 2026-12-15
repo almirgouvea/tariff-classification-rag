@@ -393,7 +393,7 @@ def _hit(code: str) -> Document:
 
 
 def retrieval_run(evals: Path, retriever: BaseRetriever, *argv: str) -> int:
-    def open_fake(collection: str, sources: str, k: int) -> Any:
+    def open_fake(collection: str, sources: str, k: int, search: Any = None) -> Any:
         assert collection == "windows__fake"
         return retriever, STORED, EMBEDDINGS["voyage-4-large"]
 

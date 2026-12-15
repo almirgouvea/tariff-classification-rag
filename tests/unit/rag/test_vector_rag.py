@@ -123,3 +123,22 @@ def test_retriever_and_model_get_the_tracing_config() -> None:
     rag(DESCRIPTION)
     assert "trace-me" in retriever.tags_seen[0]
     assert "trace-me" in seen[0][1]
+
+
+def test_rerank_cost_is_added() -> None:
+    reranked = [
+        Document(page_content=d.page_content, metadata={**d.metadata, "rerank_tokens": 1_000_000})
+        for d in DOCS
+    ]
+    llm = model(answer("8517.62.0090"))
+    plain = classifier(llm, documents=reranked)(DESCRIPTION)
+    with_price = VectorRagClassifier(
+        Fixed(documents=reranked),
+        llm,
+        valid_codes=VALID,
+        price=PRICES["claude-haiku-5-5"],
+        query_price_per_mtok=0.12,
+        rerank_price_per_mtok=0.05,
+    )(DESCRIPTION)
+    assert plain.cost_usd is not None and with_price.cost_usd is not None
+    assert with_price.cost_usd - plain.cost_usd == pytest.approx(0.05)

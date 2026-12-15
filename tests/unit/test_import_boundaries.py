@@ -9,7 +9,15 @@ OFFLINE = ("tariff_classifier.evalset", "tariff_classifier.ingestion", "tariff_c
 
 
 @pytest.mark.parametrize(
-    "module", ["tariff_classifier.retrieval.vector", "tariff_classifier.rag.vector_rag"]
+    "module",
+    [
+        "tariff_classifier.retrieval.vector",
+        "tariff_classifier.retrieval.fulltext",
+        "tariff_classifier.retrieval.hybrid",
+        "tariff_classifier.retrieval.rerank",
+        "tariff_classifier.retrieval.search",
+        "tariff_classifier.rag.vector_rag",
+    ],
 )
 def test_query_time_modules_do_not_load_offline_packages(module: str) -> None:
     # A fresh interpreter: this test session has already imported everything.
