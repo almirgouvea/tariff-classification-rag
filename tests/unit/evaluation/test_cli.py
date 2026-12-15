@@ -24,6 +24,7 @@ from tariff_classifier.evaluation.registry import (
 )
 from tariff_classifier.evaluation.runner import RunError, file_sha256
 from tariff_classifier.ingestion.embedding import EMBEDDINGS
+from tariff_classifier.retrieval.search import SearchSpec
 from tariff_classifier.retrieval.vector import StoredCollection
 
 from .cases import case
@@ -546,3 +547,163 @@ def test_failed_search_refuses_without_secrets(
     assert "search failed on N1 (RuntimeError)" in err
     assert "LEAK" not in err
     assert not (evals / "retrieval").exists()
+
+
+def variant_run(evals: Path, retriever: BaseRetriever, *argv: str) -> tuple[int, list[Any]]:
+    searches: list[Any] = []
+
+    def open_fake(collection: str, sources: str, k: int, search: Any = None) -> Any:
+        searches.append(search)
+        return retriever, STORED, EMBEDDINGS["voyage-4-large"]
+
+    code = main(
+        ["retrieval", "--collection", "windows__fake", *argv],
+        data_dir=evals.parent / "data",
+        evals_dir=evals,
+        git=lambda: ("abc123", False),
+        now=lambda: NOW,
+        open_retriever=open_fake,
+    )
+    return code, searches
+
+
+def test_retrieval_variant_goes_to_the_variants_folder(evals: Path) -> None:
+    retriever = FixedRetriever(by_id={"N1": [_hit("8504.40.9580")]})
+    code, searches = variant_run(evals, retriever, "--search", "hybrid", "--rerank", "nvidia")
+    assert code == 0
+    assert searches == [SearchSpec(search="hybrid", rerank="nvidia")]
+    result = _json(evals / "retrieval" / "variants" / "windows__fake__all__hybrid+nvidia.json")
+    assert (result["search"], result["rerank"]) == ("hybrid", "nvidia")
+    assert result["rerank_model"] == "nvidia/llama-nemotron-rerank-1b-v2"
+    assert (result["candidates"], result["rrf_k"], result["fusion_depth"]) == (30, 60, 50)
+    assert not (evals / "retrieval" / "windows__fake__all.json").exists()
+
+
+def test_explicit_vector_goes_to_the_variants_folder(evals: Path) -> None:
+    retriever = FixedRetriever(by_id={})
+    assert variant_run(evals, retriever, "--search", "vector")[0] == 0
+    result = _json(evals / "retrieval" / "variants" / "windows__fake__all__vector.json")
+    assert result["search"] == "vector" and result["rerank_model"] is None
+
+
+def test_retrieval_vector_without_flags_keeps_the_stage6_path(evals: Path) -> None:
+    code, searches = variant_run(evals, FixedRetriever(by_id={}))
+    assert code == 0 and searches == [SearchSpec()]
+    assert (evals / "retrieval" / "windows__fake__all.json").exists()
+    assert not (evals / "retrieval" / "variants").exists()
+
+
+def write_variant(
+    evals: Path, name: str, hit8: int, *, commit: str = "c", set_sha: str | None = None
+) -> None:
+    folder = evals / "retrieval" / "variants"
+    folder.mkdir(parents=True, exist_ok=True)
+    spec = SearchSpec.parse(name)
+    result = res("windows__fake", hit8).model_copy(
+        update={
+            "search": spec.search,
+            "rerank": spec.rerank,
+            "commit": commit,
+            "set_sha256": set_sha or file_sha256(evals / "dev.jsonl"),
+        }
+    )
+    path = folder / f"windows__fake__all__{name}.json"
+    path.write_text(result.model_dump_json(), encoding="utf-8")
+
+
+def rank_variants(evals: Path) -> int:
+    return run(evals, "retrieval-rank", "--variants", "--collection", "windows__fake")
+
+
+def test_retrieval_rank_variants_names_the_finalist(
+    evals: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    write_variant(evals, "vector", 46)
+    write_variant(evals, "hybrid", 47)
+    write_variant(evals, "fts", 40)
+    assert rank_variants(evals) == 0
+    out = capsys.readouterr().out
+    assert "finalist: hybrid" in out
+    assert out.index("hybrid") < out.index("vector") < out.index("fts")
+
+
+def test_retrieval_rank_variants_says_vector_stays(
+    evals: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    write_variant(evals, "vector", 46)
+    write_variant(evals, "hybrid", 45)
+    assert rank_variants(evals) == 0
+    assert "no variant beats vector: the vector search stays" in capsys.readouterr().out
+
+
+def test_retrieval_rank_variants_refuses_mixed_commits(
+    evals: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    write_variant(evals, "vector", 46, commit="c1")
+    write_variant(evals, "hybrid", 47, commit="c2")
+    assert rank_variants(evals) == 1
+    assert "same commit" in capsys.readouterr().err
+
+
+def test_retrieval_rank_variants_refuses_without_vector(
+    evals: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    write_variant(evals, "hybrid", 47)
+    assert rank_variants(evals) == 1
+    assert "vector" in capsys.readouterr().err
+
+
+def test_retrieval_rank_variants_refuses_another_dev_set(
+    evals: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    write_variant(evals, "vector", 46, set_sha="old")
+    assert rank_variants(evals) == 1
+    assert "another dev set" in capsys.readouterr().err
+
+
+def test_retrieval_compare_prints_moves_and_p(
+    evals: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    write_variant(evals, "vector", 46)
+    write_variant(evals, "hybrid", 47)
+    argv = ["retrieval-compare", "--collection", "windows__fake", "vector", "hybrid"]
+    assert run(evals, *argv) == 0
+    out = capsys.readouterr().out
+    assert "vector -> hybrid" in out and "sign test p" in out
+    assert "hit@8" in out and "hit@1" in out
+
+
+def test_search_flags_are_refused_for_other_classifiers(
+    evals: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    assert run(evals, "run", "--classifier", "perfect", "--search", "hybrid") == 1
+    assert "--search and --rerank only apply to rag-vector" in capsys.readouterr().err
+
+
+def test_rag_vector_run_passes_the_search_spec(evals: Path) -> None:
+    seen: list[SearchSpec] = []
+
+    def factory(context: FactoryContext) -> Classifier:
+        seen.append(context.search)
+        return _perfect()(context)
+
+    argv = ["run", "--classifier", "rag-vector", "--collection", "windows__fake"]
+    argv += ["--search", "hybrid", "--rerank", "nvidia"]
+    assert run(evals, *argv, classifiers={"rag-vector": factory}) == 0
+    assert [s.variant for s in seen] == ["hybrid+nvidia"]
+
+
+def test_failed_rerank_refuses_without_secrets(
+    evals: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    class RerankFailing(BaseRetriever):
+        def _get_relevant_documents(
+            self, query: str, *, run_manager: CallbackManagerForRetrieverRun
+        ) -> list[Document]:
+            raise RuntimeError("Bearer nvapi-LEAK-9 rejected")
+
+    code, _ = variant_run(evals, RerankFailing(), "--rerank", "nvidia")
+    err = capsys.readouterr().err
+    assert code == 1
+    assert "search failed on N1 (RuntimeError)" in err
+    assert "LEAK" not in err

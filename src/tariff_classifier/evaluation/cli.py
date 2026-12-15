@@ -1,5 +1,5 @@
 """Command line: run a classifier over a set, report a run, compare two runs, and measure
-the search alone on dev (retrieval, retrieval-rank)."""
+the search alone on dev (retrieval, retrieval-rank, retrieval-compare)."""
 
 import argparse
 import json
@@ -27,10 +27,12 @@ from tariff_classifier.evaluation.retrieval import (
     HIT_KS,
     SELECTION_K,
     RetrievalResult,
+    compare_ranks,
     rank_case,
     rank_results,
     score_retrieval,
     select_finalists,
+    select_variant,
 )
 from tariff_classifier.evaluation.runner import (
     RunError,
@@ -50,6 +52,9 @@ from tariff_classifier.evaluation.scoring import (
     compare,
     score,
 )
+from tariff_classifier.retrieval.hybrid import FUSION_DEPTH, RRF_K
+from tariff_classifier.retrieval.rerank import RERANK_CANDIDATES, RERANK_MODELS
+from tariff_classifier.retrieval.search import SearchSpec
 
 REMINDER = "rule 9: the test set only reports a configuration already chosen"
 
@@ -144,6 +149,8 @@ def _run(
         raise _Refused("rag-vector needs --collection")
     if args.classifier != "rag-vector" and args.collection is not None:
         raise _Refused("--collection only applies to rag-vector")
+    if args.classifier != "rag-vector" and (args.search or args.rerank):
+        raise _Refused("--search and --rerank only apply to rag-vector")
     previous: RunInfo | None = None
     if args.resume:
         _, previous = _load_run(runs, args.resume)
@@ -179,6 +186,7 @@ def _run(
         set_name=set_name,
         collection=args.collection,
         sources=args.sources,
+        search=_search_spec(args),
     )
     classifier = classifiers[args.classifier](context)
     try:
@@ -298,10 +306,15 @@ def _retrieval_line(result: RetrievalResult) -> str:
     return f"{hits}  MRR@{EVAL_K} {mrr}"
 
 
+def _search_spec(args: argparse.Namespace) -> SearchSpec:
+    return SearchSpec(search=args.search or "vector", rerank=args.rerank or "none")
+
+
 def _retrieval_table(result: RetrievalResult) -> str:
     m = result.metrics
     lines = [
-        f"collection {result.collection}, sources {result.sources}, {m.n} in-scope dev cases",
+        f"collection {result.collection}, sources {result.sources}, search {result.variant}, "
+        f"{m.n} in-scope dev cases",
         f"6-digit: {_retrieval_line(result)}",
         f"4-digit: hit@5 {_pct(m.hit_5_heading)}",
         f"first hit within {SELECTION_K} from: "
@@ -323,7 +336,9 @@ def _retrieval(
         print(f"{dev} is missing: build the evaluation sets first", file=sys.stderr)
         return 2
     cases = [c for c in load_cases(dev) if c.expected_code is not None]
-    retriever, stored, _ = open_search(args.collection, args.sources, args.k)
+    spec = _search_spec(args)
+    variants = args.search is not None or args.rerank is not None
+    retriever, stored, _ = open_search(args.collection, args.sources, args.k, spec)
     ranks = []
     for case in cases:
         try:
@@ -344,9 +359,76 @@ def _retrieval(
         cases=ranks,
     )
     folder = evals_dir / "retrieval"
-    folder.mkdir(exist_ok=True)
-    _write_json(folder / f"{args.collection}__{args.sources}.json", result)
+    name = f"{args.collection}__{args.sources}.json"
+    if variants:
+        # Stage-6 files stay as they are; every variant, vector included, is measured anew.
+        reranked, hybrid = spec.rerank != "none", spec.search == "hybrid"
+        result = result.model_copy(
+            update={
+                "search": spec.search,
+                "rerank": spec.rerank,
+                "rerank_model": RERANK_MODELS[spec.rerank] if spec.rerank != "none" else None,
+                "candidates": RERANK_CANDIDATES if reranked else None,
+                "rrf_k": RRF_K if hybrid else None,
+                "fusion_depth": FUSION_DEPTH if hybrid else None,
+            }
+        )
+        folder = folder / "variants"
+        name = f"{args.collection}__{args.sources}__{spec.variant}.json"
+    folder.mkdir(parents=True, exist_ok=True)
+    _write_json(folder / name, result)
     print(_retrieval_table(result))
+    return 0
+
+
+def _variant_results(evals_dir: Path, collection: str, sources: str) -> list[RetrievalResult]:
+    dev_sha = file_sha256(evals_dir / "dev.jsonl")
+    folder = evals_dir / "retrieval" / "variants"
+    results = []
+    for path in sorted(folder.glob(f"{collection}__{sources}__*.json")):
+        result = RetrievalResult.model_validate_json(path.read_text(encoding="utf-8"))
+        if result.set_sha256 != dev_sha:
+            raise _Refused(f"{path.name} was measured on another dev set: run it again")
+        results.append(result)
+    if not results:
+        raise _Refused(f"no variants of {collection} ({sources}) in {folder}")
+    if len({r.commit for r in results}) > 1:
+        raise _Refused("the variants must all be measured on the same commit: run them again")
+    return results
+
+
+def _retrieval_rank_variants(evals_dir: Path, collection: str, sources: str) -> int:
+    results = _variant_results(evals_dir, collection, sources)
+    try:
+        finalist = select_variant(results)
+    except ValueError as error:
+        raise _Refused(f"{error}: measure the vector search too (--search vector)") from None
+    for position, result in enumerate(rank_results(results), start=1):
+        mark = "*" if result is finalist else " "
+        print(f"{mark}{position} {result.variant:<14} {_retrieval_line(result)}")
+    if finalist is None:
+        print("no variant beats vector: the vector search stays")
+    else:
+        print(f"finalist: {finalist.variant}")
+    return 0
+
+
+def _retrieval_compare(args: argparse.Namespace, evals_dir: Path) -> int:
+    by_variant = {r.variant: r for r in _variant_results(evals_dir, args.collection, args.sources)}
+    for name in (args.variant_a, args.variant_b):
+        if name not in by_variant:
+            raise _Refused(f"no measured result for {name}: run the retrieval command first")
+    try:
+        c = compare_ranks(by_variant[args.variant_a], by_variant[args.variant_b])
+    except ValueError as error:
+        raise _Refused(str(error)) from None
+    print(f"{c.a} -> {c.b}: first right chunk (6 digits) per case")
+    print(f"  moved up   {len(c.improved):>3}  {' '.join(c.improved)}")
+    print(f"  moved down {len(c.worsened):>3}  {' '.join(c.worsened)}")
+    print(f"  same       {c.same:>3}")
+    print(f"  sign test p {c.sign_p:.4f}")
+    for label, (only_a, only_b, p) in ((f"hit@{SELECTION_K}", c.hit_8), ("hit@1", c.hit_1)):
+        print(f"{label}: only {c.a} {only_a}, only {c.b} {only_b}, McNemar p {p:.4f}")
     return 0
 
 
@@ -370,6 +452,11 @@ def _retrieval_rank(evals_dir: Path) -> int:
     return 0
 
 
+def _add_search_flags(parser: argparse.ArgumentParser) -> None:
+    parser.add_argument("--search", choices=["vector", "fts", "hybrid"], help="default: vector")
+    parser.add_argument("--rerank", choices=["none", "nvidia", "voyage"], help="default: none")
+
+
 def main(
     argv: Sequence[str] | None = None,
     *,
@@ -388,6 +475,7 @@ def main(
     run.add_argument("--resume", metavar="RUN_ID")
     run.add_argument("--collection", help="rag-vector only: the collection to search")
     run.add_argument("--sources", choices=["all", "rulings"], default="all", help="rag-vector only")
+    _add_search_flags(run)
     report = commands.add_parser("report", help="recompute and show the metrics of a run")
     report.add_argument("run_id")
     pair = commands.add_parser("compare", help="compare two runs case by case")
@@ -397,7 +485,20 @@ def main(
     search.add_argument("--collection", required=True)
     search.add_argument("--sources", choices=["all", "rulings"], default="all")
     search.add_argument("--k", type=int, default=EVAL_K)
-    commands.add_parser("retrieval-rank", help="rank the measured searches and name finalists")
+    _add_search_flags(search)
+    ranking = commands.add_parser(
+        "retrieval-rank", help="rank the measured searches and name finalists"
+    )
+    ranking.add_argument("--variants", action="store_true", help="rank one collection's variants")
+    ranking.add_argument("--collection", help="with --variants: the collection")
+    ranking.add_argument("--sources", choices=["all", "rulings"], default="all")
+    paired = commands.add_parser(
+        "retrieval-compare", help="compare two search variants case by case"
+    )
+    paired.add_argument("--collection", required=True)
+    paired.add_argument("--sources", choices=["all", "rulings"], default="all")
+    paired.add_argument("variant_a")
+    paired.add_argument("variant_b")
     args = parser.parse_args(argv)
     try:
         if args.command == "run":
@@ -407,7 +508,13 @@ def main(
         if args.command == "retrieval":
             return _retrieval(args, evals_dir, open_retriever, git)
         if args.command == "retrieval-rank":
+            if args.variants:
+                if args.collection is None:
+                    raise _Refused("retrieval-rank --variants needs --collection")
+                return _retrieval_rank_variants(evals_dir, args.collection, args.sources)
             return _retrieval_rank(evals_dir)
+        if args.command == "retrieval-compare":
+            return _retrieval_compare(args, evals_dir)
         return _compare(args, evals_dir)
     except (_Refused, RunError) as error:
         print(str(error), file=sys.stderr)
