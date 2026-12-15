@@ -189,3 +189,21 @@ def test_short_verdicts_are_kept() -> None:
     )
     sections = split_ruling(letter(sep="\r\r", analysis=suggestion + "\r\rWe agree."))
     assert sections.analysis == (suggestion, "We agree.")
+
+
+def test_sentence_broken_across_lines_is_rejoined() -> None:
+    description = (
+        "The cold plate is attached to the battery modules inside the XRANGE\r\r"
+        "lithium-ion battery pack, and it is only used with this battery assembly."
+    )
+    sections = split_ruling(letter(sep="\r\r", description=description))
+    assert sections.description == (
+        "The cold plate is attached to the battery modules inside the XRANGE lithium-ion "
+        "battery pack, and it is only used with this battery assembly.",
+    )
+
+
+def test_line_ending_a_sentence_is_not_joined_to_the_next() -> None:
+    description = "The lamp is white.\r\rit is sold in pairs by the importer."
+    sections = split_ruling(letter(sep="\r\r", description=description))
+    assert sections.description == ("The lamp is white.", "it is sold in pairs by the importer.")

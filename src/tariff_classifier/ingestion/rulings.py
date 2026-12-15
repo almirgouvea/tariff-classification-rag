@@ -23,6 +23,8 @@ _GREETING_END = re.compile(r"[:\r\n]")
 _GREETING_MAX = 80
 _RE_LINE = re.compile(r"RE:|\b[Rr]e:")
 _LINES = re.compile(r"[\r\n]+")
+_CONTINUATION = re.compile(r"[a-z]")
+_SENTENCE_END = re.compile(r"[.!?:;][\"'\u201d)]*$")
 _SENTENCE_BREAK = re.compile(r"(?<=[.!?])\s+(?=[A-Z(])")
 # Some recent rulings lose the space after a period ("ruling.The merchandise"). A period
 # after a lowercase letter or digit, followed by a capitalized word, is a break even then;
@@ -125,10 +127,28 @@ def split_sentences(text: str) -> list[str]:
     return [part for sentence in merged for part in _GLUED_BREAK.split(sentence)]
 
 
+def _joined_lines(body: str) -> list[str]:
+    """The body's lines, with a sentence broken across lines put back together.
+
+    A line continues the previous one when the previous one does not end a sentence and the
+    line starts with a lowercase letter ("inside the XRANGE" / "lithium-ion battery pack").
+    """
+    lines: list[str] = []
+    for raw in _LINES.split(body):
+        line = _clean(raw)
+        if not line:
+            continue
+        if lines and _CONTINUATION.match(line) and not _SENTENCE_END.search(lines[-1]):
+            lines[-1] = f"{lines[-1]} {line}"
+        else:
+            lines.append(line)
+    return lines
+
+
 def _sentences_by_line(body: str) -> list[tuple[int, str]]:
     """Every sentence of the body, tagged with the line it came from."""
     tagged = []
-    for index, line in enumerate(_LINES.split(body)):
+    for index, line in enumerate(_joined_lines(body)):
         for sentence in split_sentences(_clean(line)):
             if cleaned := _clean(sentence):
                 tagged.append((index, cleaned))
