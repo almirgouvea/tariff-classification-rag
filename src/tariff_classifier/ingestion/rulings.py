@@ -90,7 +90,7 @@ def _clean(text: str) -> str:
     return " ".join(printable.split())
 
 
-def _sentences(text: str) -> list[str]:
+def split_sentences(text: str) -> list[str]:
     pieces = _SENTENCE_BREAK.split(text)
     merged: list[str] = []
     for piece in pieces:
@@ -105,7 +105,7 @@ def _sentences_by_line(body: str) -> list[tuple[int, str]]:
     """Every sentence of the body, tagged with the line it came from."""
     tagged = []
     for index, line in enumerate(_LINES.split(body)):
-        for sentence in _sentences(_clean(line)):
+        for sentence in split_sentences(_clean(line)):
             if cleaned := _clean(sentence):
                 tagged.append((index, cleaned))
     return tagged
