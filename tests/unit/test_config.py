@@ -15,6 +15,7 @@ def _clean_env(monkeypatch: pytest.MonkeyPatch) -> None:
         "LANGFUSE_PUBLIC_KEY",
         "LANGFUSE_SECRET_KEY",
         "LANGFUSE_BASE_URL",
+        "NVIDIA_API_KEY",
     ):
         monkeypatch.delenv(name, raising=False)
 
@@ -72,3 +73,12 @@ def test_langfuse_settings_default_to_off_and_cloud(monkeypatch: pytest.MonkeyPa
     settings = Settings(_env_file=None)
     assert settings.langfuse_public_key is None and settings.langfuse_secret_key is None
     assert settings.langfuse_base_url == "https://cloud.langfuse.com"
+
+
+def test_nvidia_key_is_secret(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("DATABASE_URL", DB_URL)
+    monkeypatch.setenv("NVIDIA_API_KEY", "nvapi-LEAK")
+    settings = Settings(_env_file=None)
+    assert settings.nvidia_api_key is not None
+    assert settings.nvidia_api_key.get_secret_value() == "nvapi-LEAK"
+    assert "LEAK" not in repr(settings)
