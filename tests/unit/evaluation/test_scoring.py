@@ -88,3 +88,27 @@ def test_compare_pairs_cases_per_level() -> None:
     assert row6.p_value == pytest.approx(0.0386, abs=1e-4)
     assert row6.delta == pytest.approx((2 - 10) / 12)
     assert [r.level for r in compare(cases, a, b)] == [4, 6, 8]
+
+
+def test_abstain_reasons_are_counted_by_scope() -> None:
+    cases = [
+        case("N1", "8504.40.9580"),
+        case("N2", "8518.30.2000"),
+        case("N3", "8544.42.9090"),
+        case("N4", "8517.62.0090"),
+        case("N9", None),
+    ]
+    preds = {
+        "N1": pred("N1", reason="refused"),
+        "N2": pred("N2", reason="invalid_code"),
+        "N3": pred("N3", reason="invalid_code"),
+        "N4": pred("N4", "8517.62.0090"),
+        "N9": pred("N9"),
+    }
+    m = score(cases, preds)
+    assert m.abstain_reasons_in_scope == {"invalid_code": 2, "refused": 1}
+    assert m.abstain_reasons_out_of_scope == {"unspecified": 1}
+
+
+def test_out_of_scope_scoring_ignores_the_reason() -> None:
+    assert is_correct(case("N9", None), pred("N9", reason="invalid_code"), 6)

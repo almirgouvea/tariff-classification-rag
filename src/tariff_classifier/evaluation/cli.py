@@ -10,7 +10,13 @@ from pathlib import Path
 from pydantic import BaseModel
 
 from tariff_classifier.evalset.publish import EvalCase
-from tariff_classifier.evaluation.registry import CLASSIFIERS, Factory
+from tariff_classifier.evaluation.baselines import read_exclusions
+from tariff_classifier.evaluation.registry import (
+    CLASSIFIERS,
+    Classifier,
+    Factory,
+    FactoryContext,
+)
 from tariff_classifier.evaluation.runner import (
     RunError,
     RunInfo,
@@ -56,6 +62,13 @@ def _table(metrics: Metrics) -> str:
         lines.append(f"accuracy {level}-digit when answered {_pct(rate)}")
     lines.append(f"abstention (in scope)          {_pct(metrics.abstention)}")
     lines.append(f"abstention (out of scope)      {_pct(metrics.out_of_scope_abstention)}")
+    for scope, reasons in (
+        ("in scope", metrics.abstain_reasons_in_scope),
+        ("out of scope", metrics.abstain_reasons_out_of_scope),
+    ):
+        if reasons:
+            counts = ", ".join(f"{reason} {n}" for reason, n in reasons.items())
+            lines.append(f"abstain reasons ({scope}): {counts}")
     for band, rate in metrics.accuracy_6_by_support.items():
         lines.append(f"accuracy 6-digit, support {band:<4} {_pct(rate)}")
     lines.append(
@@ -97,9 +110,8 @@ def _run(
     if args.classifier not in classifiers:
         raise _Refused(f"unknown classifier {args.classifier}; known: {', '.join(classifiers)}")
     previous: RunInfo | None = None
-    run_dir: Path | None = None
     if args.resume:
-        run_dir, previous = _load_run(runs, args.resume)
+        _, previous = _load_run(runs, args.resume)
         if previous.classifier != args.classifier:
             raise _Refused(f"run {args.resume} used classifier {previous.classifier}")
         if args.set and args.set != previous.set_name:
@@ -114,10 +126,47 @@ def _run(
         print(REMINDER)
         if dirty:
             raise _Refused("uncommitted changes: commit before running on the test set")
-    classify, config = classifiers[args.classifier](data_dir, evals_dir)
-    set_sha, config_sha = file_sha256(set_path), config_sha256(config)
+    started = now()
+    if previous is not None:
+        run_id = previous.run_id
+    else:
+        run_id = f"{started:%Y%m%d-%H%M%S}-{args.classifier}-{set_name}"
+        if (runs / run_id).exists():
+            raise _Refused(f"run {run_id} already exists")
+    exclusions_path = evals_dir / "index_exclusions.csv"
+    if not exclusions_path.is_file():
+        print(f"{exclusions_path} is missing: build the evaluation sets first", file=sys.stderr)
+        return 2
+    context = FactoryContext(
+        data_dir=data_dir,
+        index_exclusions=frozenset(read_exclusions(exclusions_path)),
+        run_id=run_id,
+        set_name=set_name,
+    )
+    classifier = classifiers[args.classifier](context)
+    try:
+        return _execute_run(
+            args, classifier, previous, runs / run_id, set_path, (commit, dirty), started, now
+        )
+    finally:
+        classifier.close()
+
+
+def _execute_run(
+    args: argparse.Namespace,
+    classifier: Classifier,
+    previous: RunInfo | None,
+    run_dir: Path,
+    set_path: Path,
+    head: tuple[str, bool],
+    started: datetime,
+    now: Callable[[], datetime],
+) -> int:
+    commit, dirty = head
+    set_name = previous.set_name if previous else (args.set or "dev")
+    set_sha, config_sha = file_sha256(set_path), config_sha256(classifier.config)
     cases = load_cases(set_path)
-    if previous is not None and run_dir is not None:
+    if previous is not None:
         if previous.dirty or dirty:
             # Uncommitted code has no identity: the answers could come from two versions.
             raise _Refused(f"cannot resume {previous.run_id}: uncommitted changes; start a new run")
@@ -134,16 +183,11 @@ def _run(
             raise _Refused(f"cannot resume {previous.run_id}: changed {', '.join(changed)}")
         info = previous.model_copy(update={"finished_at": None})
     else:
-        started = now()
-        run_id = f"{started:%Y%m%d-%H%M%S}-{args.classifier}-{set_name}"
-        run_dir = runs / run_id
-        if run_dir.exists():
-            raise _Refused(f"run {run_id} already exists")
         run_dir.mkdir(parents=True)
         info = RunInfo(
-            run_id=run_id,
+            run_id=run_dir.name,
             classifier=args.classifier,
-            config=config,
+            config=classifier.config,
             config_sha256=config_sha,
             set_name=set_name,
             set_sha256=set_sha,
@@ -153,12 +197,12 @@ def _run(
             finished_at=None,
             n_cases=len(cases),
         )
+    print(f"run {info.run_id} ({info.classifier}, {set_name} set)", flush=True)
     _write_json(run_dir / "run.json", info)
-    predictions = execute(cases, classify, run_dir / "predictions.jsonl")
+    predictions = execute(cases, classifier.classify, run_dir / "predictions.jsonl")
     metrics = score(cases, predictions)
     _write_json(run_dir / "metrics.json", metrics)
     _write_json(run_dir / "run.json", info.model_copy(update={"finished_at": now()}))
-    print(f"run {info.run_id} ({info.classifier}, {set_name} set)")
     print(_table(metrics))
     if metrics.errors:
         print(f"{metrics.errors} cases failed: rerun with --resume {info.run_id}", file=sys.stderr)

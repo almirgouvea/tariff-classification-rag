@@ -20,6 +20,10 @@ class Settings(BaseSettings):
     database_url: str = Field(repr=False)
     anthropic_api_key: SecretStr | None = None
     openai_api_key: SecretStr | None = None
+    # Langfuse tracing is optional: it is on only when both keys are set.
+    langfuse_public_key: str | None = None
+    langfuse_secret_key: SecretStr | None = None
+    langfuse_base_url: str = "https://cloud.langfuse.com"
 
 
 @lru_cache

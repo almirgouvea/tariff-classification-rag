@@ -7,11 +7,12 @@ Out-of-scope cases are right only when the system abstains.
 
 import math
 import statistics
+from collections import Counter
 from collections.abc import Mapping, Sequence
 
 from pydantic import BaseModel, ConfigDict
 
-from tariff_classifier.domain.models import HTSCode, Level
+from tariff_classifier.domain.models import AbstainReason, HTSCode, Level
 from tariff_classifier.evalset.publish import EvalCase
 from tariff_classifier.evaluation.stats import mcnemar_p, wilson_interval
 
@@ -30,6 +31,7 @@ class Prediction(BaseModel):
     cost_usd: float | None = None
     latency_s: float
     error: str | None = None
+    abstain_reason: AbstainReason | None = None
 
     @property
     def abstained(self) -> bool:
@@ -55,6 +57,8 @@ class Metrics(BaseModel):
     accuracy_when_answered: dict[str, Rate]
     abstention: Rate
     out_of_scope_abstention: Rate
+    abstain_reasons_in_scope: dict[str, int]
+    abstain_reasons_out_of_scope: dict[str, int]
     accuracy_6_by_support: dict[str, Rate]
     cost_total_usd: float | None
     cost_mean_usd: float | None
@@ -99,6 +103,15 @@ def _band(support: int | None) -> str:
     return "1-4" if support < 5 else "5+"
 
 
+def _reasons(group: Sequence[EvalCase], predictions: Mapping[str, Prediction]) -> dict[str, int]:
+    reasons = Counter(
+        p.abstain_reason or "unspecified"
+        for c in group
+        if (p := predictions.get(c.id)) is not None and p.abstained
+    )
+    return dict(sorted(reasons.items()))
+
+
 def _p95(values: Sequence[float]) -> float:
     ordered = sorted(values)
     return ordered[math.ceil(0.95 * len(ordered)) - 1]
@@ -133,6 +146,8 @@ def score(cases: Sequence[EvalCase], predictions: Mapping[str, Prediction]) -> M
         },
         abstention=_rate(len(abstained), len(in_scope)),
         out_of_scope_abstention=_rate(correct(out_of_scope, 6), len(out_of_scope)),
+        abstain_reasons_in_scope=_reasons(in_scope, predictions),
+        abstain_reasons_out_of_scope=_reasons(out_of_scope, predictions),
         accuracy_6_by_support={
             band: _rate(correct(group, 6), len(group)) for band, group in by_support.items()
         },

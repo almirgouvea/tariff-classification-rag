@@ -3,12 +3,16 @@
 import re
 from typing import Literal
 
-from pydantic import BaseModel, ConfigDict, Field, field_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 _VALID_LENGTHS = frozenset({4, 6, 8, 10})
 _ASCII_DIGITS = re.compile(r"[0-9]+")
 
 Level = Literal[4, 6, 8, 10]
+
+# Why a classifier gave no code: the product is outside chapter 85, the model named a code
+# that is not in the HTS, the model refused, or its answer could not be read.
+AbstainReason = Literal["out_of_scope", "invalid_code", "refused", "unparsable"]
 
 
 class HTSCode(BaseModel):
@@ -67,10 +71,18 @@ class HTSCode(BaseModel):
 
 
 class Classification(BaseModel):
-    """What a classifier answers for one product description. `code=None` means it abstains."""
+    """What a classifier answers for one product description. `code=None` means it abstains;
+    `abstain_reason` may say why."""
 
     model_config = ConfigDict(frozen=True)
 
     code: HTSCode | None
     cited_rulings: tuple[str, ...] = ()
     cost_usd: float | None = Field(default=None, ge=0)
+    abstain_reason: AbstainReason | None = None
+
+    @model_validator(mode="after")
+    def _reason_only_without_code(self) -> "Classification":
+        if self.code is not None and self.abstain_reason is not None:
+            raise ValueError("an answer with a code has no abstain reason")
+        return self

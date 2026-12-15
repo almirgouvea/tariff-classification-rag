@@ -124,7 +124,7 @@ flowchart LR
 | `domain` | Problem types (`HTSCode`, rulings, results) and own interfaces (`TariffLookup`, `RulingRepository`) | Import database, HTTP or LLM code |
 | `ingestion` | Parse, chunk, embed and store documents. **Refuses any ruling in `evals/index_exclusions.csv`** | Answer questions |
 | `retrieval` | Search (vector, then hybrid + reranking) as a LangChain `BaseRetriever` | Generate answers |
-| `rag` | The use case: retrieve → prompt → LLM → validate output → attach citations and disclaimer | Know which database is behind retrieval |
+| `rag` | The use case: retrieve → prompt → LLM → validate output → attach citations and disclaimer. Since stage 4: the LLM-only classifier, its prompt, the answer schema and the check that a code exists in the HTS, cost from token counts, optional Langfuse tracing | Know which database is behind retrieval |
 | `agent` (stage 9) | Tool-using agent | — |
 | `api` (stage 8) | HTTP, input validation, error responses | Hold business rules |
 | `evalset` | Build the dev and test sets from the collected rulings | Score anything |
@@ -149,6 +149,12 @@ uv run pytest -m integration     # integration tests against the database
 
 Code quality: `uv run ruff check .`, `uv run ruff format .`, `uv run mypy`. CI runs all of them on every pull request.
 
+To run the LLM classifiers (paid calls), put an Anthropic API key in `.env` as `ANTHROPIC_API_KEY`. Tracing is optional: with `LANGFUSE_PUBLIC_KEY` and `LANGFUSE_SECRET_KEY` from a free [Langfuse Cloud](https://cloud.langfuse.com) project, each run appears as one Langfuse session with a trace per case. Without them, the run works the same, without traces.
+
+```bash
+uv run python -m tariff_classifier.evaluation run --classifier llm-only   # dev set, a few cents
+```
+
 ## Roadmap
 
 Each stage ends with something working. No improvement is accepted without a number in the results table.
@@ -159,13 +165,13 @@ Each stage ends with something working. No improvement is accepted without a num
 | 1 ✅ | Download chapter rulings and the HTS, recording source and date of each file | Collection funnel, coverage per heading |
 | 2 ✅ | Hold out dev and test sets (50 + 50 rulings, plus 10 out-of-scope cases) | Candidate funnel, cases per heading |
 | 3 ✅ | Evaluation harness, with two trivial floors | Accuracy at 4, 6 and 8 digits, abstention, cost, latency |
-| 4 | **Baseline:** LLM only, no retrieval, via LangChain, traced in Langfuse | Baseline, cost, latency |
+| 4 ✅ | **Baseline:** LLM only (Claude Haiku 5.5), no retrieval, via LangChain, traced in Langfuse | Baseline, cost, latency |
 | 5 | Ingestion pipeline: extract, split by document structure, embed | — |
 | 6 | Vector RAG, comparing 2 embedding models and 2 chunking strategies | Retrieval hit@5, accuracy, cost, citation quality |
 | 7 | Hybrid search and reranking | With vs. without reranking |
 | 8 | FastAPI service, failure handling, evals in GitHub Actions | Cost and latency per question |
 | 9 | LangChain agent with 3 tools | Does the agent beat the chain? Tool choice accuracy |
-| 10 | Second model provider | Claude vs. OpenAI: accuracy, cost, latency |
+| 10 | Second model provider, plus a free open-weight model | Claude vs. OpenAI vs. an open-weight model (NVIDIA Nemotron): accuracy, cost, latency |
 | 11 | MCP server exposing the tools | Works in an MCP client |
 | 12 | Demo, write-up and video | — |
 
@@ -177,7 +183,7 @@ Filled in as each stage is measured. Choices within a stage are compared on the 
 | :---- | :----: | :----: | :----: | :----: | :----: | :----: | :----: |
 | Always abstain (floor) | 0% [0–7.1] | 0% [0–7.1] | 0% [0–7.1] | — | 100% | $0 | < 1 ms |
 | Most common code, 8518.90.8100 (floor) | 2% [0.4–10.5] | 2% [0.4–10.5] | 2% [0.4–10.5] | — | 0% | $0 | < 1 ms |
-| LLM only (baseline) | | | | — | | | |
+| LLM only, Claude Haiku 5.5 (baseline) | 46% [33.0–59.6] | 42% [29.4–55.8] | 32% [20.8–45.8] | — | 42% | $0.0004 | 4.5 s median, 6.5 s p95 |
 | Vector RAG | | | | | | | |
 | Hybrid + rerank | | | | | | | |
 | Agent with tools | | | | | | | |
@@ -196,7 +202,10 @@ uv run python -m tariff_classifier.evaluation compare RUN_A RUN_B               
 - **Evidence in the index:** 6-digit accuracy is also split by how many rulings of the case's heading stay in the index (0, 1–4, 5 or more), to show whether the system only succeeds where a precedent exists.
 - **Uncertainty:** with 50 cases, a 95% Wilson interval is about ±14 points around 50%. Two configurations are therefore compared on the same cases with an exact McNemar test, which counts only the cases where they disagree and detects much smaller differences than comparing two intervals.
 - **Traceability:** every run is committed in [`evals/runs/`](evals/runs/) with its predictions (ids and codes only), its metrics, the commit of the code and the SHA-256 of the set it used. A run on the test set is refused if the code has uncommitted changes.
+- **Abstain reasons:** a classifier says why it gave no code: `out_of_scope` (the product is not in chapter 85), `invalid_code` (the model named a code the HTS does not have), `refused` or `unparsable`. The report counts them for in-scope and out-of-scope cases. An out-of-scope case is right whenever no code comes out, since that is what a user gets; the counts show when that happened for another reason than the model saying "not chapter 85".
+- **Cost** is computed from the token counts the provider reports, at the list price recorded in the run's configuration; an answer that was billed but abstained still counts its cost.
 - **The floors:** "most common code" always answers the code most frequent among the rulings left in the index. It scores 1 of 50, which shows that no single code dominates the evaluation sets.
+- **The LLM-only baseline** beats the most-common floor on every level (McNemar p < 0.001 at 4, 6 and 8 digits). When it gives a valid code it is usually right (72% at 6 digits on test), but 20 of its 21 in-scope abstentions on test are codes the HTS does not have. On the dev set, 8 of 15 such codes had the right first 6 digits, and some were lines from older HTS editions (8539.50, split in 2022). Without retrieval the model knows the product but not the current schedule; that is what retrieval has to fix. On the dev set it scored 48% [34.8–61.5] at 6 digits.
 
 ## Design decisions
 
@@ -243,3 +252,12 @@ uv run python -m tariff_classifier.evaluation compare RUN_A RUN_B               
 | Exact McNemar test to compare two runs | Compare two accuracies and their intervals | Both runs answer the same cases, so only the disagreements carry information; the paired test detects much smaller differences |
 | Two trivial floors (always abstain, most common code) | No floor | They show what a number means: a system must beat 2% at 4 digits to know anything about chapter 85 |
 | Runs committed with the code commit and the set's hash; the test set needs committed code | Keep only the final numbers | Every number in this README can be traced to the exact code and cases that produced it, and reproduced |
+| Claude Haiku 5.5 for the LLM baseline, kept through the RAG stages | Claude Opus 5.5 or Sonnet 5.5; a free hosted open-weight model | Cents per run, so configurations can be compared freely on the dev set. The same model through stages 4 to 9 means a gain comes from retrieval, not from a model change. A stronger model would likely start higher, so the RAG gain measured here may be larger than it would be with Opus. A free trial endpoint was ruled out as the main model: it can change or disappear mid-project and reports no cost; an open-weight model joins the stage 10 comparison instead |
+| The LLM baseline always gives its best chapter 85 code and abstains only when the product is out of scope | Also abstain when unsure | The baseline measures what the model knows on its own, with its best chance. Abstaining for lack of evidence belongs to RAG, where there is evidence to weigh |
+| Native structured output (`with_structured_output(method="json_schema")`) | Tool calling (LangChain's default); free text and a regex | The API guarantees JSON in the schema even with the model's thinking on. With thinking on, a tool call cannot be forced, and a missing call would count as an abstention: noise in the baseline instead of knowledge |
+| A code counts only if it exists in the HTS: the union of the 2025 and 2026 basic editions and the current release | Accept any well-formed code; check only the current release | An invented code must never reach a user. The cases date from 2025 on, so a code may have changed since. An invented statistical suffix on a real 8-digit line keeps the 8 digits: scoring stops at 8 |
+| The product description goes in a delimited data block, with angle brackets escaped | Description inside the instructions | Text from outside the system is data, never instructions (prompt injection); escaping stops a description from closing the block |
+| Cost computed in code from token counts and a dated price table | Langfuse's cost; no cost | Every answer carries its cost even with tracing off, and the price used is recorded in `run.json` |
+| A billed call never raises: refusals, unreadable answers and invented codes become abstentions with their cost | Raise and let the run record an error | A raised error loses the cost and would be retried at a new cost. Errors before the provider answers (network, authentication) still raise, and `--resume` retries them |
+| Langfuse Cloud, optional | Self-hosted Langfuse; no tracing | Self-hosting needs ClickHouse, Redis and object storage, too heavy for a laptop. Only public CBP descriptions, answers and token counts are sent. Tracing off changes nothing in the results, so it is not part of the configuration |
+| One run per configuration; no temperature 0 | Temperature 0; repeat every case | Claude Haiku 5.5 rejects any temperature other than the default, so answers are not exactly repeatable. If a comparison is close, the cases are repeated to measure the variation |

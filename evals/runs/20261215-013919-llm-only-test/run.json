@@ -1,0 +1,22 @@
+{
+  "run_id": "20261215-013919-llm-only-test",
+  "classifier": "llm-only",
+  "config": {
+    "model": "claude-haiku-5-5",
+    "effort": "medium",
+    "max_tokens": "4096",
+    "structured_output": "json_schema",
+    "prompt_sha256": "b836ca187f83",
+    "hts_sha256": "f1451cfe71d2",
+    "price_input_per_mtok": "0.1",
+    "price_output_per_mtok": "0.5"
+  },
+  "config_sha256": "cb6367d6a422cf37e4c31803e8ad4bb14bd850c2b8271ab1058c3e074abfaf99",
+  "set_name": "test",
+  "set_sha256": "895a602f786eb0cffe2e6b2fa217e9ebeffc53ccd6b3e63d95aa175f64ddf70e",
+  "commit": "4a2512e54f82df00a569718af83619ebeb6e2be6",
+  "dirty": false,
+  "started_at": "2026-12-15T01:39:19.192026Z",
+  "finished_at": "2026-12-15T01:43:21.849687Z",
+  "n_cases": 55
+}

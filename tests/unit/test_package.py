@@ -4,7 +4,16 @@ import pytest
 
 import tariff_classifier
 
-SUBPACKAGES = ["domain", "ingestion", "retrieval", "rag", "agent", "api"]
+SUBPACKAGES = [
+    "domain",
+    "ingestion",
+    "retrieval",
+    "rag",
+    "agent",
+    "api",
+    "evaluation",
+    "evalset",
+]
 
 
 def test_package_exposes_version() -> None:

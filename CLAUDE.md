@@ -45,6 +45,7 @@ uv run ruff check .              # lint
 uv run ruff format .             # format
 uv run mypy                      # strict type check (src and tests)
 uv run pytest                    # unit tests only (integration deselected by default)
+uv run pytest tests/unit/rag/test_llm_only.py::test_valid_code_is_returned_with_its_cost  # one test (or -k PATTERN)
 docker compose up -d --wait      # Postgres 17 + pgvector
 uv run pytest -m integration     # integration tests; skip locally without a DB, fail in CI
 uv run python -m tariff_classifier.sources fetch-hts        # HTS ch. 85 + basic editions (network)
@@ -52,6 +53,7 @@ uv run python -m tariff_classifier.sources collect-rulings  # seeds in data/raw/
 uv run python -m tariff_classifier.sources coverage         # rebuild data/manifest from disk only
 uv run python -m tariff_classifier.evalset build            # select, draft and publish the dev/test sets (reads data/raw)
 uv run python -m tariff_classifier.evaluation run --classifier NAME [--set test]  # score a classifier; writes evals/runs/<id>/
+uv run python -m tariff_classifier.evaluation run --classifier llm-only   # paid: Claude Haiku 5.5, needs ANTHROPIC_API_KEY; Langfuse optional
 uv run python -m tariff_classifier.evaluation report RUN_ID      # recompute a run's metrics from its files
 uv run python -m tariff_classifier.evaluation compare RUN_A RUN_B  # paired comparison (McNemar) on the same set
 ```
@@ -65,7 +67,7 @@ Package `src/tariff_classifier/`:
 | `domain/` | Domain types (`HTSCode`, rulings, results) and own `Protocol` interfaces | Import database, HTTP, LangChain or LLM code |
 | `ingestion/` | Parse, chunk, embed, store; enforce the test-set exclusion | Answer questions |
 | `retrieval/` | Search as LangChain `BaseRetriever` (vector → hybrid → rerank) | Generate answers |
-| `rag/` | `classify_product` use case: retrieve, prompt, validate (Pydantic), cite | Depend on a concrete database |
+| `rag/` | `classify_product` use case: retrieve, prompt, validate (Pydantic), cite. Holds the LLM-only classifier (stage 4), the answer schema and HTS check, prices and cost, and optional Langfuse tracing | Depend on a concrete database; import `evaluation/` or `sources/` |
 | `agent/` | Tool-using agent (stage 9) | — |
 | `api/` | FastAPI layer (stage 8) | Hold business rules |
 | `sources/` | Network adapters for CBP CROSS and USITC HTS, the citation-following collector, the manifest and coverage report. Tests use `httpx.MockTransport`, never the network | Be imported by `rag/` or `retrieval/` at query time |
@@ -75,6 +77,14 @@ Package `src/tariff_classifier/`:
 | `db.py` | Connection and `check_health` | — |
 
 Model and retrieval use LangChain's interfaces (`BaseChatModel`, `BaseRetriever`) directly; own `Protocol`s exist only where LangChain has none (tariff lookup, ruling repository).
+
+### How a classifier plugs into the evaluation harness
+
+- **Contract:** a classifier is `description -> Classification`. `code=None` means it abstained, and `abstain_reason` says why (`out_of_scope`, `invalid_code`, `refused`, `unparsable`). An abstention counts as wrong on in-scope cases; an out-of-scope case is right whenever no code comes out.
+- **Registration:** `evaluation/registry.py` maps a name to a `Factory(FactoryContext) -> Classifier(classify, config, close)`. The context holds the data dir, the index exclusions, the run id and the set name, but never `evals/`, so no classifier can read the labels. `close` runs after the run, even on Ctrl+C (it flushes Langfuse traces).
+- **`config` is public and identifies the run.** It goes into the committed `evals/runs/<id>/run.json`, and its hash is checked on `--resume`, together with the commit and the set's hash. Put everything that changes answers in it (model, effort, prompt hash, HTS files hash, prices), never a key. A dirty tree blocks test-set runs and every resume.
+- **Billed calls never raise.** Once the provider has answered, a refusal, an unreadable reply (including one cut at `max_tokens`, which LangChain would otherwise repair) or an invented code becomes an abstention that still carries `cost_usd`. Errors before an answer raise; the runner records only the exception class (rule 7), and `--resume` retries them.
+- **Faking the LLM in tests:** pass `LlmOnlyClassifier` a `RunnableLambda` that returns the `include_raw` dict `{"raw": AIMessage(usage_metadata=..., response_metadata={"stop_reason": ...}), "parsed": LlmAnswer | None, "parsing_error": ...}`. For Langfuse, monkeypatch `rag.tracing.Langfuse` and `rag.tracing.CallbackHandler`. Evaluation-case helpers are `case()` and `pred()` in `tests/unit/evaluation/cases.py`.
 
 ## Conventions
 
@@ -87,4 +97,4 @@ Model and retrieval use LangChain's interfaces (`BaseChatModel`, `BaseRetriever`
 
 ## Current stage
 
-Stages 0 (foundation), 1 (data collection), 2 (evaluation sets) and 3 (evaluation harness) are done. The corpus has 368 kept NY chapter 85 rulings from 2025 on; `evals/dev.jsonl` and `evals/test.jsonl` hold 55 cases each (50 chapter 85, 5 out of scope from chapters 84/90), and `evals/index_exclusions.csv` lists the 118 rulings the index must never contain. Stage 3 added `tariff_classifier.evaluation` and two trivial floors (always abstain; most common code, 2% at 4 digits on test). Next: stage 4, the LLM-only baseline via LangChain, traced in Langfuse, registered as a classifier in `evaluation/registry.py` and returning `Classification` with its cost.
+Stages 0 (foundation), 1 (data collection), 2 (evaluation sets) and 3 (evaluation harness) are done. The corpus has 368 kept NY chapter 85 rulings from 2025 on; `evals/dev.jsonl` and `evals/test.jsonl` hold 55 cases each (50 chapter 85, 5 out of scope from chapters 84/90), and `evals/index_exclusions.csv` lists the 118 rulings the index must never contain. Stage 3 added `tariff_classifier.evaluation` and two trivial floors (always abstain; most common code, 2% at 4 digits on test). Stage 4 is done: the `llm-only` classifier (Claude Haiku 5.5 through LangChain, no retrieval, optional Langfuse tracing) scores 42% at 6 digits on test (48% on dev), with 42% in-scope abstention, mostly codes the HTS does not have. Next is stage 5 (ingestion pipeline).
