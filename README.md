@@ -183,7 +183,7 @@ Each stage ends with something working. No improvement is accepted without a num
 | 2 ✅ | Hold out dev and test sets (50 + 50 rulings, plus 10 out-of-scope cases) | Candidate funnel, cases per heading |
 | 3 ✅ | Evaluation harness, with two trivial floors | Accuracy at 4, 6 and 8 digits, abstention, cost, latency |
 | 4 ✅ | **Baseline:** LLM only (Claude Haiku 5.5), no retrieval, via LangChain, traced in Langfuse | Baseline, cost, latency |
-| 5 | Ingestion pipeline: extract, split by document structure, embed | — |
+| 5 ✅ | Ingestion pipeline: extract, split by document structure, embed | Chunks per section, rulings refused for personal data |
 | 6 | Vector RAG, comparing 2 embedding models and 2 chunking strategies | Retrieval hit@5, accuracy, cost, citation quality |
 | 7 | Hybrid search and reranking | With vs. without reranking |
 | 8 | FastAPI service, failure handling, evals in GitHub Actions | Cost and latency per question |
@@ -223,6 +223,7 @@ uv run python -m tariff_classifier.evaluation compare RUN_A RUN_B               
 - **Cost** is computed from the token counts the provider reports, at the list price recorded in the run's configuration; an answer that was billed but abstained still counts its cost.
 - **The floors:** "most common code" always answers the code most frequent among the rulings left in the index. It scores 1 of 50, which shows that no single code dominates the evaluation sets.
 - **The LLM-only baseline** beats the most-common floor on every level (McNemar p < 0.001 at 4, 6 and 8 digits). When it gives a valid code it is usually right (72% at 6 digits on test), but 20 of its 21 in-scope abstentions on test are codes the HTS does not have. On the dev set, 8 of 15 such codes had the right first 6 digits, and some were lines from older HTS editions (8539.50, split in 2022). Without retrieval the model knows the product but not the current schedule; that is what retrieval has to fix. On the dev set it scored 48% [34.8–61.5] at 6 digits.
+- **The search index (stage 5)** holds 256 NY chapter 85 rulings (252 description, 141 analysis and 255 holding chunks) and the 982 current HTS chapter 85 lines: 1,630 chunks embedded with `nemotron-3.5-embed-1b` in about 2.5 minutes, at no cost. Four rulings were left out for possible personal data, and none of the 118 excluded rulings is in it. Its inputs, counts and ruling numbers are in [`data/manifest/index_sections__nemotron-3.5-embed-1b.json`](data/manifest/index_sections__nemotron-3.5-embed-1b.json).
 
 ## Design decisions
 
