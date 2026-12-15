@@ -1,10 +1,12 @@
-"""Command line: build one collection of the search index.
+"""Command line: build one collection of the search index, or bring the schema up to date.
 
     python -m tariff_classifier.ingestion build [--dry-run] [--yes]
+    python -m tariff_classifier.ingestion apply-schema [--yes]
 
 `--dry-run` reads only local files and writes a review report to data/raw/ingestion/; it
 needs neither the database nor the NVIDIA key. A real build embeds every chunk, then
-replaces the collection in one transaction (see store.py).
+replaces the collection in one transaction (see store.py). `apply-schema` runs schema.sql
+alone (stage 7 added the full-text column) and reports how many chunks are searchable by text.
 """
 
 import argparse
@@ -40,7 +42,12 @@ from tariff_classifier.ingestion.manifest import (
     inputs_sha256,
     write_manifest,
 )
-from tariff_classifier.ingestion.store import CollectionInfo, apply_schema, rebuild_collection
+from tariff_classifier.ingestion.store import (
+    CollectionInfo,
+    apply_schema,
+    rebuild_collection,
+    searchable_counts,
+)
 from tariff_classifier.sources.cross import RulingStore
 
 CHUNKINGS = ("sections", "windows")
@@ -75,6 +82,17 @@ def write_to_database(
         rebuild_collection(conn, info, documents, vectors, excluded)
 
 
+def migrate_database(url: str) -> dict[str, tuple[int, int]]:
+    try:
+        conn = psycopg.connect(url, autocommit=True, connect_timeout=10)
+    except psycopg.Error:
+        # libpq's message can echo part of the URL (rule 7).
+        raise IngestError(UNREACHABLE) from None
+    with conn:
+        apply_schema(conn)
+        return searchable_counts(conn)
+
+
 def _ask(prompt: str) -> bool:
     return input(prompt).strip().lower() in {"y", "yes"}
 
@@ -91,6 +109,8 @@ def _parser() -> argparse.ArgumentParser:
     build.add_argument("--embedding", choices=sorted(EMBEDDINGS), default=next(iter(EMBEDDINGS)))
     build.add_argument("--dry-run", action="store_true", help="write the review report only")
     build.add_argument("--yes", action="store_true", help="do not ask before a paid build")
+    schema = commands.add_parser("apply-schema", help="apply schema.sql to DATABASE_URL")
+    schema.add_argument("--yes", action="store_true", help="do not ask before writing")
     return parser
 
 
@@ -130,6 +150,28 @@ def _write_review(directory: Path, collection: str, corpus: Corpus) -> tuple[Pat
     sample = directory / f"{collection}_sample.md"
     sample.write_text("\n".join(parts), encoding="utf-8", newline="\n")
     return refused, sample
+
+
+def _apply_schema(
+    args: argparse.Namespace,
+    *,
+    load_settings: Callable[[], Settings],
+    migrate: Callable[[str], dict[str, tuple[int, int]]],
+    confirm: Callable[[str], bool],
+) -> int:
+    settings = load_settings()
+    if not args.yes and not confirm("Apply schema.sql to the database in DATABASE_URL? [y/N] "):
+        print("stopped: nothing was written", file=sys.stderr)
+        return 1
+    try:
+        counts = migrate(settings.database_url)
+    except psycopg.Error as error:
+        # Server and libpq messages can echo connection details: the class name only.
+        print(f"database error ({type(error).__name__}); the schema is unchanged", file=sys.stderr)
+        return 1
+    for collection, (searchable, total) in counts.items():
+        print(f"{collection}: {searchable}/{total} chunks searchable by text")
+    return 0
 
 
 def _build(
@@ -255,9 +297,14 @@ def main(
     confirm: Callable[[str], bool] = _ask,
     now: Callable[[], datetime] = _now,
     clock: Callable[[], float] = time.monotonic,
+    migrate: Callable[[str], dict[str, tuple[int, int]]] = migrate_database,
 ) -> int:
     args = _parser().parse_args(argv)
     try:
+        if args.command == "apply-schema":
+            return _apply_schema(
+                args, load_settings=load_settings, migrate=migrate, confirm=confirm
+            )
         return _build(
             args,
             data_dir=data_dir,

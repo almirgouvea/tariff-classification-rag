@@ -37,6 +37,15 @@ def apply_schema(conn: psycopg.Connection) -> None:
         conn.execute(schema_sql())
 
 
+def searchable_counts(conn: psycopg.Connection) -> dict[str, tuple[int, int]]:
+    """Per collection: chunks with a full-text vector, and all chunks."""
+    rows = conn.execute(
+        "SELECT collection, count(tsv), count(*) FROM rag.chunks "
+        "GROUP BY collection ORDER BY collection"
+    ).fetchall()
+    return {str(name): (int(searchable), int(total)) for name, searchable, total in rows}
+
+
 def rebuild_collection(
     conn: psycopg.Connection,
     info: CollectionInfo,
