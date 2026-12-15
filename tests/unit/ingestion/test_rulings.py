@@ -154,3 +154,29 @@ def test_glued_request_opener_is_dropped_and_description_kept() -> None:
         "It is made of aluminum.",
     )
     assert sections.analysis == ()
+
+
+DUTY_NOTICES = "\r\r".join(
+    [
+        "The duty rate will be 2.7 percent ad valorem.",
+        "The duties cited above are current as of this ruling's issuance.",
+        "At this time, products of China, Hong",
+        "Kong, and Macau will be subject to an additional ad valorem rate of duty of 10 percent.",
+        "At this time products from all countries will be subject to an additional 10 percent "
+        "ad valorem rate of duty. Your product falls within an excepted subheading.",
+        "At the time of entry, you must report the subheading listed above.",
+        "On July 30, 2025, Presidential proclamation 10962 imposed additional tariffs on "
+        "certain copper products.",
+        "At",
+        "the time of entry,",
+        "of duty.",
+        "The tariffs and additional duties cited above are current as of this ruling's issuance.",
+    ]
+)
+
+
+def test_duty_notices_are_dropped() -> None:
+    sections = split_ruling(letter(sep="\r\r", extra_closing=DUTY_NOTICES))
+    assert sections.description == (DEFAULT_DESCRIPTION,)
+    assert sections.analysis == ()
+    assert sections.holding == (DEFAULT_REASONING,)

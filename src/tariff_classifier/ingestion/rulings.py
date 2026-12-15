@@ -74,6 +74,16 @@ _DATE_ONLY = re.compile(
     r"(?:January|February|March|April|May|June|July|August|September|October|November"
     r"|December)\s+\d{1,2},\s+\d{4}\.?",
 )
+# Duty rates and surcharge notices: the product classifies goods; rates are out of scope, and
+# these sentences carry no classification reasoning.
+_DUTY_NOTICE = re.compile(
+    r"cited above are current as of|\bduty rate will be\b|\bad valorem rate of duty\b"
+    r"|\bexcepted subheading\b|^(?:At )?the time of entry\b|\bPresidential proclamation\b"
+    r"|\badditional tariffs\b|^At this time,? (?:products|your product)\b",
+    re.IGNORECASE,
+)
+# Fewer words than this is a fragment of a sentence broken across lines ("At", "of duty.").
+_MIN_WORDS = 3
 # Section 301 and other chapter 99 surcharges: out of scope for classification.
 _CHAPTER_99 = re.compile(r"\bChapter 99\b|\b99\d\d\.\d\d", re.IGNORECASE)
 _HOLDING = re.compile(
@@ -136,6 +146,8 @@ def _body_sentences(tagged: list[tuple[int, str]]) -> list[tuple[int, str]]:
         if (
             _DROPPED_START.match(sentence)
             or _DATE_ONLY.fullmatch(sentence)
+            or _DUTY_NOTICE.search(sentence)
+            or len(sentence.split()) < _MIN_WORDS
             or _CHAPTER_99.search(sentence)
             or _REFERRAL.search(sentence)
         ):
