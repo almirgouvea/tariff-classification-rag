@@ -140,6 +140,10 @@ def _run(
     runs = evals_dir / "runs"
     if args.classifier not in classifiers:
         raise _Refused(f"unknown classifier {args.classifier}; known: {', '.join(classifiers)}")
+    if args.classifier == "rag-vector" and args.collection is None:
+        raise _Refused("rag-vector needs --collection")
+    if args.classifier != "rag-vector" and args.collection is not None:
+        raise _Refused("--collection only applies to rag-vector")
     previous: RunInfo | None = None
     if args.resume:
         _, previous = _load_run(runs, args.resume)
@@ -173,6 +177,8 @@ def _run(
         index_exclusions=frozenset(read_exclusions(exclusions_path)),
         run_id=run_id,
         set_name=set_name,
+        collection=args.collection,
+        sources=args.sources,
     )
     classifier = classifiers[args.classifier](context)
     try:
@@ -380,6 +386,8 @@ def main(
     run.add_argument("--classifier", required=True)
     run.add_argument("--set", choices=["dev", "test"], default=None, help="default: dev")
     run.add_argument("--resume", metavar="RUN_ID")
+    run.add_argument("--collection", help="rag-vector only: the collection to search")
+    run.add_argument("--sources", choices=["all", "rulings"], default="all", help="rag-vector only")
     report = commands.add_parser("report", help="recompute and show the metrics of a run")
     report.add_argument("run_id")
     pair = commands.add_parser("compare", help="compare two runs case by case")

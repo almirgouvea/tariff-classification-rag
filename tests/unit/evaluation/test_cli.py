@@ -485,3 +485,47 @@ def test_report_shows_citation_lines_when_the_manifest_exists(
     out = capsys.readouterr().out
     assert "cited and supported 6-digit" in out
     assert "citation precision 6-digit" in out
+
+
+def _rag(built_at: str, fail_on: str | None = None) -> Factory:
+    def factory(context: FactoryContext) -> Classifier:
+        assert context.collection == "windows__fake" and context.sources == "rulings"
+
+        def classify(text: str) -> Classification:
+            if fail_on and fail_on in text:
+                raise ConnectionError("network down")
+            code = ANSWERS[text]
+            return Classification(code=HTSCode.parse(code) if code else None)
+
+        config = {"collection": "windows__fake", "collection_built_at": built_at}
+        return Classifier(classify, config)
+
+    return factory
+
+
+def test_rag_vector_needs_a_collection(evals: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    classifiers = {"rag-vector": _rag("2026-12-15")}
+    assert run(evals, "run", "--classifier", "rag-vector", classifiers=classifiers) == 1
+    assert "rag-vector needs --collection" in capsys.readouterr().err
+    assert not (evals / "runs").exists()
+
+
+def test_collection_is_refused_for_other_classifiers(
+    evals: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    assert run(evals, "run", "--classifier", "perfect", "--collection", "windows__fake") == 1
+    assert "--collection only applies to rag-vector" in capsys.readouterr().err
+
+
+def test_resume_refuses_a_rebuilt_collection(
+    evals: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    argv = ["run", "--classifier", "rag-vector", "--collection", "windows__fake"]
+    argv += ["--sources", "rulings"]
+    first = {"rag-vector": _rag("2026-12-15T10:00:00+00:00", fail_on="N2")}
+    assert run(evals, *argv, classifiers=first) == 1
+    capsys.readouterr()
+    rebuilt = {"rag-vector": _rag("2026-12-16T10:00:00+00:00")}
+    run_id = "20261209-120000-rag-vector-dev"
+    assert run(evals, *argv, "--resume", run_id, classifiers=rebuilt) == 1
+    assert "changed config" in capsys.readouterr().err
