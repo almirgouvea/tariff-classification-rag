@@ -191,7 +191,13 @@ def _build(
     texts_to_embed = [chunk.text for d in corpus.documents for chunk in d.chunks]
     print(f"embedding {len(texts_to_embed)} chunks with {spec.model_id}")
     embeddings = make_embeddings(spec, settings)
-    vectors = embed_texts(embeddings, texts_to_embed, dimensions=spec.dimensions)
+    vectors = embed_texts(
+        embeddings,
+        texts_to_embed,
+        dimensions=spec.dimensions,
+        batch_size=spec.batch_size,
+        pause_s=spec.pause_s,
+    )
 
     hashes = (
         file_sha256(manifest_path),

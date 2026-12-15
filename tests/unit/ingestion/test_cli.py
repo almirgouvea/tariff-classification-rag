@@ -11,9 +11,10 @@ from pydantic import SecretStr
 
 from tariff_classifier.config import Settings
 from tariff_classifier.db import DatabaseUnhealthyError, ExtensionMissingError
+from tariff_classifier.ingestion import cli
 from tariff_classifier.ingestion.cli import main
 from tariff_classifier.ingestion.corpus import DocumentDraft
-from tariff_classifier.ingestion.embedding import EMBEDDINGS, EmbeddingSpec
+from tariff_classifier.ingestion.embedding import EMBEDDINGS, EmbeddingSpec, embed_texts
 from tariff_classifier.ingestion.store import CollectionInfo
 from tests.unit.ingestion.fakes import HashEmbedding
 from tests.unit.ingestion.letters import DEFAULT_DESCRIPTION, letter
@@ -264,3 +265,25 @@ def test_missing_pgvector_says_how_to_enable_it(
     assert code == 1
     assert "enable the vector extension" in err
     assert "database unreachable" not in err
+
+
+def test_build_embeds_with_the_pace_of_the_spec(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    spec = EMBEDDINGS["nemotron-3.5-embed-1b"]
+    monkeypatch.setitem(
+        EMBEDDINGS,
+        "nemotron-3.5-embed-1b",
+        spec.model_copy(update={"batch_size": 2, "pause_s": 0.5}),
+    )
+    seen: dict[str, Any] = {}
+    original = embed_texts
+
+    def recording(embeddings: Embeddings, texts: Sequence[str], **kwargs: Any) -> Any:
+        seen.update(kwargs)
+        return original(embeddings, texts, **{**kwargs, "pause_s": 0.0})
+
+    monkeypatch.setattr(cli, "embed_texts", recording)
+    data, evals = make_data(tmp_path)
+    assert run_build(data, evals, []) == 0
+    assert seen["batch_size"] == 2 and seen["pause_s"] == 0.5

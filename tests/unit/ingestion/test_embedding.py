@@ -3,6 +3,7 @@ from typing import Any
 
 import pytest
 from langchain_core.embeddings import Embeddings
+from langchain_voyageai import VoyageAIEmbeddings
 from pydantic import SecretStr
 
 from tariff_classifier.config import Settings
@@ -12,6 +13,7 @@ from tariff_classifier.ingestion.embedding import (
     build_embeddings,
     embed_texts,
     estimated_cost_usd,
+    spec_for_model_id,
 )
 from tariff_classifier.ingestion.errors import IngestError
 
@@ -108,3 +110,42 @@ def test_builds_nvidia_embeddings_with_model_and_no_truncation(
     assert captured["model"] == "nvidia/nemotron-3.5-embed-1b"
     assert captured["truncate"] == "NONE"
     assert captured["api_key"] == "nvapi-x"
+
+
+SENTINEL = "sentinel-secret-6f1d"
+
+
+def test_voyage_spec_matches_the_design() -> None:
+    spec = EMBEDDINGS["voyage-4-large"]
+    assert (spec.provider, spec.model_id, spec.dimensions) == ("voyage", "voyage-4-large", 2048)
+    assert spec.price_per_mtok == 0.12
+    assert EMBEDDINGS["nemotron-3.5-embed-1b"].provider == "nvidia"
+
+
+def test_build_embeddings_configures_voyage_for_atlas() -> None:
+    settings = Settings(_env_file=None, database_url=DB_URL, voyage_api_key=SecretStr("al-test"))
+    model = build_embeddings(EMBEDDINGS["voyage-4-large"], settings)
+    assert isinstance(model, VoyageAIEmbeddings)
+    assert model.base_url == "https://ai.mongodb.com/v1"
+    assert model.output_dimension == 2048
+    assert model.truncation is False
+    assert model.model == "voyage-4-large"
+
+
+def test_missing_voyage_key_is_named_without_leaking_secrets() -> None:
+    settings = Settings(
+        _env_file=None,
+        database_url=f"postgresql://u:{SENTINEL}@h/db",
+        nvidia_api_key=SecretStr(SENTINEL),
+        anthropic_api_key=SecretStr(SENTINEL),
+    )
+    with pytest.raises(IngestError, match="VOYAGE_API_KEY is not set") as info:
+        build_embeddings(EMBEDDINGS["voyage-4-large"], settings)
+    assert SENTINEL not in "".join(traceback.format_exception(info.value))
+
+
+def test_spec_for_model_id_finds_both_and_refuses_unknown() -> None:
+    assert spec_for_model_id("voyage-4-large").name == "voyage-4-large"
+    assert spec_for_model_id("nvidia/nemotron-3.5-embed-1b").name == "nemotron-3.5-embed-1b"
+    with pytest.raises(IngestError, match="no embedding model registered for other/model"):
+        spec_for_model_id("other/model")

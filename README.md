@@ -164,10 +164,12 @@ The index lives in a free [Supabase](https://supabase.com) project; embeddings c
 3. Enable the `vector` extension (Database → Extensions → vector).
 4. Turn off the Data API (Project Settings → Data API): nothing uses it, and the index tables are hidden from it anyway.
 5. Create a key at [build.nvidia.com](https://build.nvidia.com) and put it in `.env` as `NVIDIA_API_KEY`.
+6. For the second embedding model (Voyage AI, the provider Anthropic recommends), create a model API key in [MongoDB Atlas](https://cloud.mongodb.com) (AI Model APIs → Create model API key; no cluster needed) and put it in `.env` as `VOYAGE_API_KEY`. The first 200M tokens per model are free.
 
 ```bash
 uv run python -m tariff_classifier.ingestion build --dry-run   # local files only: counts and a review report
 uv run python -m tariff_classifier.ingestion build             # embed and rebuild the collection
+uv run python -m tariff_classifier.ingestion build --chunking windows --embedding voyage-4-large  # another collection
 ```
 
 The dry run needs neither the database nor the key. It writes the refused rulings and a sample of 20 chunks to `data/raw/ingestion/` (gitignored, since it holds ruling text) for review. A build writes `data/manifest/index_<collection>.json` with the input hashes, counts and cost, and never any text. Integration tests read `TEST_DATABASE_URL` (the Compose database), never `DATABASE_URL`.

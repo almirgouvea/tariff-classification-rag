@@ -13,6 +13,7 @@ dependencies = [
     "langfuse>=5.3.0",
     "langchain-anthropic>=1.5.3",
     "langchain-nvidia-ai-endpoints>=1.5.0",
+    "langchain-voyageai>=0.4.1",
 ]
 
 [dependency-groups]
@@ -28,6 +29,10 @@ build-backend = "hatchling.build"
 
 [tool.hatch.build.targets.wheel]
 packages = ["src/tariff_classifier"]
+
+[tool.uv]
+# tokenizers 1.0.0 (pulled in by voyageai) ships no wheels for Windows or x86_64 Linux.
+constraint-dependencies = ["tokenizers<1"]
 
 [tool.ruff]
 line-length = 100
