@@ -12,6 +12,7 @@ dependencies = [
     "langchain-core>=1",
     "langfuse>=5.3.0",
     "langchain-anthropic>=1.5.3",
+    "langchain-nvidia-ai-endpoints>=1.5.0",
 ]
 
 [dependency-groups]
