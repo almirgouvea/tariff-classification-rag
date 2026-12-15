@@ -26,9 +26,11 @@ class LlmAnswer(BaseModel):
 def resolve_code(raw: str | None, valid_codes: frozenset[str]) -> HTSCode | AbstainReason:
     """The accepted code, or why there is none.
 
-    `valid_codes` holds the 8- and 10-digit chapter 85 lines of the HTS. A 10-digit code whose
-    statistical suffix does not exist keeps its 8-digit line when that line exists: scoring
-    stops at 8 digits, and the line itself is real.
+    `valid_codes` holds the chapter 85 codes as the HTS lists them: 10-digit codes, plus an
+    8-digit line on its own only when it has several statistical suffixes (a line with a
+    single suffix appears only as its 10-digit code). A 10-digit code whose statistical suffix
+    does not exist keeps its 8-digit line when that line exists: scoring stops at 8 digits,
+    and the line itself is real.
     """
     if raw is None or not raw.strip():
         return "out_of_scope"
@@ -39,8 +41,10 @@ def resolve_code(raw: str | None, valid_codes: frozenset[str]) -> HTSCode | Abst
         return "out_of_scope"
     if len(digits) == 10 and digits in valid_codes:
         return HTSCode(digits=digits)
-    if len(digits) == 10 and digits[:8] in valid_codes:
+    if len(digits) in (8, 10) and _line_exists(digits[:8], valid_codes):
         return HTSCode(digits=digits[:8])
-    if len(digits) == 8 and digits in valid_codes:
-        return HTSCode(digits=digits)
     return "invalid_code"
+
+
+def _line_exists(line: str, valid_codes: frozenset[str]) -> bool:
+    return line in valid_codes or any(code.startswith(line) for code in valid_codes)

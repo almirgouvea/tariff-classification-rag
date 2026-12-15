@@ -46,3 +46,24 @@ def test_answer_schema_allows_a_null_code() -> None:
     assert answer.code is None
     schema = LlmAnswer.model_json_schema()
     assert set(schema["required"]) == {"code", "rationale"}
+
+
+# The HTS lists an 8-digit line on its own only when it has several statistical suffixes;
+# a line with a single suffix appears only as its 10-digit code (8528.52.00 -> 8528520000).
+ONLY_TEN_DIGITS = frozenset({"8528520000"})
+
+
+@pytest.mark.parametrize(
+    ("raw", "expected"),
+    [
+        ("8528.52.0080", "8528.52.00"),  # invented suffix on a line listed only by its suffix
+        ("8528.52.00", "8528.52.00"),
+        ("8528.52.0000", "8528.52.0000"),
+    ],
+)
+def test_a_line_listed_only_by_its_ten_digit_code_still_exists(raw: str, expected: str) -> None:
+    assert str(resolve_code(raw, ONLY_TEN_DIGITS)) == expected
+
+
+def test_a_shared_six_digit_prefix_does_not_make_a_line_exist() -> None:
+    assert resolve_code("8528.52.1000", ONLY_TEN_DIGITS) == "invalid_code"
