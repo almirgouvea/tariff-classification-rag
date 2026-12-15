@@ -5,6 +5,7 @@ def test_index_hash_covers_every_file_that_shapes_chunk_text() -> None:
     assert set(CHUNKING_CODE) >= {
         ("tariff_classifier.ingestion", "rulings.py"),
         ("tariff_classifier.ingestion", "chunking.py"),
+        ("tariff_classifier.ingestion", "windows.py"),
         ("tariff_classifier.ingestion", "hts_lines.py"),
         ("tariff_classifier.ingestion", "personal.py"),
         ("tariff_classifier.ingestion", "corpus.py"),

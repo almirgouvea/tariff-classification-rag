@@ -144,6 +144,19 @@ def test_section_counts() -> None:
     assert corpus.counts["unrecognized"] == 0
 
 
+def test_windows_chunking_counts_window_chunks() -> None:
+    line = HtsLine(code=HTSCode.parse("8501102000"), text="HTS 8501.10.2000: motors", general="")
+    sections = build_corpus([row("N1")], frozenset(), texts_for("N1"), [line])
+    windows = build_corpus([row("N1")], frozenset(), texts_for("N1"), [line], chunking="windows")
+    ruling = next(d for d in windows.documents if d.source == "ruling")
+    assert {c.section for c in ruling.chunks} == {"window"}
+    assert windows.counts["chunks_window"] == len(ruling.chunks) > 0
+    assert windows.counts["chunks_description"] == 0
+    assert sections.counts["chunks_window"] == 0
+    hts = [d for d in windows.documents if d.source == "hts"]
+    assert hts == [d for d in sections.documents if d.source == "hts"]
+
+
 def test_hts_lines_become_documents() -> None:
     line = HtsLine(code=HTSCode.parse("8501102000"), text="HTS 8501.10.2000: motors", general="")
     corpus = build_corpus([], frozenset(), {}, [line])

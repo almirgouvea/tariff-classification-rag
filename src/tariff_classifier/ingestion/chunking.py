@@ -14,7 +14,8 @@ from pydantic import BaseModel, ConfigDict
 
 from tariff_classifier.ingestion.rulings import RulingSections, split_sentences
 
-Section = Literal["description", "analysis", "holding", "hts_line"]
+Section = Literal["description", "analysis", "holding", "hts_line", "window"]
+Chunking = Literal["sections", "windows"]
 
 MAX_CHUNK_TOKENS: Final = 1500
 CHANGED_CODE_NOTE: Final = " Note: code no longer in the current HTS."
