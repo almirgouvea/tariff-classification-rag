@@ -1,4 +1,4 @@
-from tariff_classifier.ingestion.rulings import split_ruling
+from tariff_classifier.ingestion.rulings import split_ruling, split_sentences
 from tests.unit.ingestion.letters import (
     CONTACT_AND_301,
     DEFAULT_DESCRIPTION,
@@ -112,3 +112,45 @@ def test_referrals_to_other_agencies_are_dropped() -> None:
     every = " ".join(sections.description + sections.analysis + sections.holding)
     for gone in ("555-010-0199", "www.example.gov", "DC 20000"):
         assert gone not in every
+
+
+GLUED_OPENER = "\r\r".join(
+    [
+        "RE: The tariff classification of a desk lamp from China",
+        "Dear Ms. Roe:",
+        "In your letter dated",
+        "May 1, 2026",
+        ", you requested a tariff classification ruling on behalf of your client, Example "
+        "Lighting Industries Inc.The merchandise under consideration is a desk lamp with a "
+        "USB charging port.It is made of aluminum.",
+        "The applicable subheading for the desk lamp will be 9405.11.4010, HTSUS.",
+        "Sincerely,",
+    ]
+)
+
+
+def test_glued_sentences_are_split() -> None:
+    assert split_sentences("A ruling for Example Tools Inc.The lamp is white.") == [
+        "A ruling for Example Tools Inc.",
+        "The lamp is white.",
+    ]
+
+
+def test_glued_split_keeps_us_and_decimals() -> None:
+    text = "Sold on the U.S.Market, rated 1.5 watts.The cord is 2.0 m long."
+    assert split_sentences(text) == [
+        "Sold on the U.S.Market, rated 1.5 watts.",
+        "The cord is 2.0 m long.",
+    ]
+
+
+def test_glued_request_opener_is_dropped_and_description_kept() -> None:
+    sections = split_ruling(GLUED_OPENER)
+    everything = " ".join(sections.description + sections.analysis + sections.holding)
+    assert "Example Lighting" not in everything
+    assert "you requested" not in everything
+    assert sections.description == (
+        "The merchandise under consideration is a desk lamp with a USB charging port. "
+        "It is made of aluminum.",
+    )
+    assert sections.analysis == ()

@@ -24,6 +24,10 @@ _GREETING_MAX = 80
 _RE_LINE = re.compile(r"RE:|\b[Rr]e:")
 _LINES = re.compile(r"[\r\n]+")
 _SENTENCE_BREAK = re.compile(r"(?<=[.!?])\s+(?=[A-Z(])")
+# Some recent rulings lose the space after a period ("ruling.The merchandise"). A period
+# after a lowercase letter or digit, followed by a capitalized word, is a break even then;
+# "U.S.Market" (uppercase before the period) and "1.5" (no capital after it) are not.
+_GLUED_BREAK = re.compile(r"(?<=[a-z0-9)]\.)(?=[A-Z][a-z])")
 # A sentence break right after one of these is not a break.
 _ABBREVIATIONS = (
     "U.S.",
@@ -52,7 +56,10 @@ _CLOSING = re.compile(
 )
 _DROPPED_START = re.compile(
     r"(?:In your letter dated|This is in response to your letter"
-    r"|The rate of duty|The general rate of duty)",
+    r"|The rate of duty|The general rate of duty"
+    # The request opener ("..., you requested a ruling on behalf of your client, X") names
+    # the importer and says nothing about the product. Its date part sits on its own line.
+    r"|,?\s*you (?:have )?requested an? (?:tariff classification )?ruling)",
     re.IGNORECASE,
 )
 # Referrals to other agencies or offices (admissibility, FDA, FCC): non-tariff matters, out of
@@ -61,6 +68,11 @@ _REFERRAL = re.compile(
     r"\b(?:may|can) be obtained\b|\bby calling\b|\bWeb ?site\b|www\.|https?://"
     r"|\byou may write to\b",
     re.IGNORECASE,
+)
+# A line that is only a date: what is left of "In your letter dated" split over lines.
+_DATE_ONLY = re.compile(
+    r"(?:January|February|March|April|May|June|July|August|September|October|November"
+    r"|December)\s+\d{1,2},\s+\d{4}\.?",
 )
 # Section 301 and other chapter 99 surcharges: out of scope for classification.
 _CHAPTER_99 = re.compile(r"\bChapter 99\b|\b99\d\d\.\d\d", re.IGNORECASE)
@@ -98,7 +110,7 @@ def split_sentences(text: str) -> list[str]:
             merged[-1] = f"{merged[-1]} {piece}"
         else:
             merged.append(piece)
-    return merged
+    return [part for sentence in merged for part in _GLUED_BREAK.split(sentence)]
 
 
 def _sentences_by_line(body: str) -> list[tuple[int, str]]:
@@ -123,6 +135,7 @@ def _body_sentences(tagged: list[tuple[int, str]]) -> list[tuple[int, str]]:
             break
         if (
             _DROPPED_START.match(sentence)
+            or _DATE_ONLY.fullmatch(sentence)
             or _CHAPTER_99.search(sentence)
             or _REFERRAL.search(sentence)
         ):
