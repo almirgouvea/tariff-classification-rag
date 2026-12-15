@@ -122,7 +122,7 @@ flowchart LR
 | Component | Does | Does not |
 | :---- | :---- | :---- |
 | `domain` | Problem types (`HTSCode`, rulings, results) and own interfaces (`TariffLookup`, `RulingRepository`) | Import database, HTTP or LLM code |
-| `ingestion` | Parse, chunk, embed and store documents. **Refuses any ruling in `evals/index_exclusions.csv`** | Answer questions |
+| `ingestion` | Select the kept rulings from the manifest, split each one into description, analysis and holding, redact the requester and refuse any ruling where personal data is left; add one document per current HTS chapter 85 line; embed every chunk and rebuild one collection in Postgres in a single transaction. **Refuses any ruling in `evals/index_exclusions.csv`** | Answer questions |
 | `retrieval` | Search (vector, then hybrid + reranking) as a LangChain `BaseRetriever` | Generate answers |
 | `rag` | The use case: retrieve → prompt → LLM → validate output → attach citations and disclaimer. Since stage 4: the LLM-only classifier, its prompt, the answer schema and the check that a code exists in the HTS, cost from token counts, optional Langfuse tracing | Know which database is behind retrieval |
 | `agent` (stage 9) | Tool-using agent | — |
@@ -137,7 +137,7 @@ flowchart LR
 
 ## Quickstart
 
-Requirements: [uv](https://docs.astral.sh/uv/) and Docker.
+Requirements: [uv](https://docs.astral.sh/uv/). Docker runs the Postgres used by the integration tests; the real search index lives in Supabase (below).
 
 ```bash
 uv sync                          # installs Python 3.13 and locked dependencies
@@ -154,6 +154,22 @@ To run the LLM classifiers (paid calls), put an Anthropic API key in `.env` as `
 ```bash
 uv run python -m tariff_classifier.evaluation run --classifier llm-only   # dev set, a few cents
 ```
+
+### Building the search index
+
+The index lives in a free [Supabase](https://supabase.com) project; embeddings come from NVIDIA's free trial endpoint.
+
+1. Create a Supabase project in the region nearest you (this project uses São Paulo).
+2. Copy the **session pooler** connection string (Connect → Session pooler; IPv4, port 5432) into `.env` as `DATABASE_URL`. The free direct connection is IPv6 only.
+3. Turn off the Data API (Project Settings → Data API): nothing uses it, and the index tables are hidden from it anyway.
+4. Create a key at [build.nvidia.com](https://build.nvidia.com) and put it in `.env` as `NVIDIA_API_KEY`.
+
+```bash
+uv run python -m tariff_classifier.ingestion build --dry-run   # local files only: counts and a review report
+uv run python -m tariff_classifier.ingestion build             # embed and rebuild the collection
+```
+
+The dry run needs neither the database nor the key. It writes the refused rulings and a sample of 20 chunks to `data/raw/ingestion/` (gitignored, since it holds ruling text) for review. A build writes `data/manifest/index_<collection>.json` with the input hashes, counts and cost, and never any text. Integration tests read `TEST_DATABASE_URL` (the Compose database), never `DATABASE_URL`.
 
 ## Roadmap
 
@@ -261,3 +277,15 @@ uv run python -m tariff_classifier.evaluation compare RUN_A RUN_B               
 | A billed call never raises: refusals, unreadable answers and invented codes become abstentions with their cost | Raise and let the run record an error | A raised error loses the cost and would be retried at a new cost. Errors before the provider answers (network, authentication) still raise, and `--resume` retries them |
 | Langfuse Cloud, optional | Self-hosted Langfuse; no tracing | Self-hosting needs ClickHouse, Redis and object storage, too heavy for a laptop. Only public CBP descriptions, answers and token counts are sent. Tracing off changes nothing in the results, so it is not part of the configuration |
 | One run per configuration; no temperature 0 | Temperature 0; repeat every case | Claude Haiku 5.5 rejects any temperature other than the default, so answers are not exactly repeatable. If a comparison is close, the cases are repeated to measure the variation |
+| Supabase (free plan) through the session pooler | Postgres + pgvector in WSL2; Neon | Nothing to install on an 8 GB laptop, and the same database serves the API and the demo later. The free direct connection is IPv6 only, so the IPv4 session pooler is used. Tests never touch it |
+| The index holds rulings and the current HTS chapter 85 lines | Rulings only | The LLM-only baseline mostly failed by inventing codes. An HTS line gives the current code and its official wording, and helps cases with no similar ruling in the index. Each document is marked `ruling` or `hts`; stage 6 measures on the dev set whether the HTS lines help |
+| Own schema with psycopg (`rag.collections`, `rag.documents`, `rag.chunks`) | `langchain-postgres` (`PGVectorStore`) | Typed columns for source, section, ruling and codes; plain parameterized SQL that stage 7 extends with full-text search. LangChain stays at its interfaces: `Embeddings` here, `BaseRetriever` in stage 6 |
+| A collection is one chunking strategy with one embedding model | One table per experiment; overwrite the index each time | Stage 6 compares 2 × 2 collections side by side in the same database, and the collection name and hash enter the run configuration |
+| Rulings split by section (description, analysis, holding), each chunk starting with a context line (ruling, date, subject, section) | Fixed-size chunks; whole rulings | NY rulings follow a fixed template. A loose analysis sentence does not say which product it is about; the context line does. Header, address, greeting, boilerplate and signature are left out |
+| Personal data in three layers: requester names replaced by `[requester]`, independent detectors (honorific + name, email, phone, address), and the author's review of a dry run | Redaction only; reviewing 260 rulings by hand | Rulings are public, but this project should not republish names. Redaction misses names in the body; a ruling with any detector hit is left out whole (4 of 260, all a brand starting with "Dr."). Losing a few rulings is better than publishing a name |
+| `nvidia/nemotron-3-embed-1b` (2,048 dimensions) through NVIDIA's free trial endpoint | OpenAI `text-embedding-3-small`; Voyage | Free, and the weights are open: if the trial endpoint changes, the same model can run elsewhere and the vectors stay valid. The LLM was not given a free trial endpoint (stage 4) because it has no such way out. Stage 6 adds a second model for comparison |
+| Exact vector search, no HNSW index | An approximate (HNSW) index | About 2,000 chunks per collection scan in milliseconds. An approximate index would mix index recall into the stage 6 comparison of models |
+| A collection is rebuilt in one transaction that ends by checking the exclusions | Insert in place; check before writing | Readers see the old version until the commit; a failure or a dropped connection leaves it untouched; an excluded ruling that reached the index rolls everything back (rule 5) |
+| Index tables in their own `rag` schema, with every grant to `anon` and `authenticated` revoked | The `public` schema | Supabase's Data API exposes `public` with the project's public key. Writable chunks would let anyone plant a prompt injection; the Data API is also turned off |
+| Integration tests read `TEST_DATABASE_URL` and refuse Supabase hosts | Reuse `DATABASE_URL` | Integration tests drop and rebuild data; running the suite with `.env` pointing at the real index must never write there |
+| Rulings whose chapter 85 code left the HTS are kept and flagged (19 of 260) | Drop them | Their description and analysis are still good precedents. The document is marked and each chunk says "code no longer in the current HTS"; stage 6 decides on the dev set whether to drop them |
