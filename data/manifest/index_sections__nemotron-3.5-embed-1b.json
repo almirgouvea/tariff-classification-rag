@@ -1,11 +1,11 @@
 {
-  "built_at": "2026-12-15T17:26:44.873008Z",
+  "built_at": "2026-12-15T17:43:44.864262Z",
   "chunking": "sections",
-  "chunking_code_sha256": "42f7edf2ff1aa2707ac089ee72577b33be239f00e3644ed18e96d587f487d080",
+  "chunking_code_sha256": "8e4a0aa7d5217ab0df7e8b9cde064c055037192c8dea00281b33532b40e111ab",
   "collection": "sections__nemotron-3.5-embed-1b",
   "cost_usd": 0.0,
   "counts": {
-    "chunks_analysis": 141,
+    "chunks_analysis": 144,
     "chunks_description": 252,
     "chunks_holding": 255,
     "codes_not_current": 19,
@@ -21,13 +21,13 @@
     "unrecognized": 1
   },
   "dimensions": 2048,
-  "duration_s": 148.4,
+  "duration_s": 152.0,
   "embedding_model": "nemotron-3.5-embed-1b",
-  "estimated_tokens": 263292,
+  "estimated_tokens": 260098,
   "exclusions_sha256": "2cb7b37cfc67182698915643dd615f49e30eb753c1a7419e680fb1bc332a65d7",
   "hts_file": "2026HTSRev23_ch85.json",
   "hts_sha256": "b23c7fdf8255d691b3f309c0f98b206188561d4fb18486f4406bbffecd4ac446",
-  "inputs_sha256": "aaab9982796eda75255879d19deebac2c7917cee9405a33b1ad3722650dd0db4",
+  "inputs_sha256": "bf35a27c6e6af90e93aec2c2140dbd62f3f3643125eebb94dad9460e0f5c8bea",
   "model_id": "nvidia/nemotron-3.5-embed-1b",
   "price_checked_on": "2026-12-15",
   "rulings": [
