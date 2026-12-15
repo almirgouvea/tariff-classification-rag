@@ -10,8 +10,10 @@ from pathlib import Path
 
 from pydantic import BaseModel
 
+from tariff_classifier.evalset.pool import read_manifest
 from tariff_classifier.evalset.publish import EvalCase
 from tariff_classifier.evaluation.baselines import read_exclusions
+from tariff_classifier.evaluation.citations import ruling_codes
 from tariff_classifier.evaluation.registry import (
     CLASSIFIERS,
     Classifier,
@@ -40,7 +42,14 @@ from tariff_classifier.evaluation.runner import (
     load_cases,
     read_predictions,
 )
-from tariff_classifier.evaluation.scoring import LEVELS, Metrics, Rate, compare, score
+from tariff_classifier.evaluation.scoring import (
+    LEVELS,
+    Metrics,
+    Rate,
+    RulingCodes,
+    compare,
+    score,
+)
 
 REMINDER = "rule 9: the test set only reports a configuration already chosen"
 
@@ -92,9 +101,18 @@ def _table(metrics: Metrics) -> str:
         f"latency median {_num(metrics.latency_median_s, '', 3)} s, "
         f"p95 {_num(metrics.latency_p95_s, '', 3)} s, mean {_num(metrics.latency_mean_s, '', 3)} s"
     )
+    if metrics.citations is not None:
+        lines.append(f"cited and supported 6-digit    {_pct(metrics.citations.supported_6)}")
+        lines.append(f"citation precision 6-digit     {_pct(metrics.citations.precision_6)}")
     if not metrics.complete:
         lines.append("INCOMPLETE: some cases have no answer or failed; they count as wrong")
     return "\n".join(lines)
+
+
+def _codes(data_dir: Path) -> RulingCodes | None:
+    """The codes of each ruling, for citation scores; None when the manifest is absent."""
+    path = data_dir / "manifest" / "rulings.csv"
+    return ruling_codes(read_manifest(path)) if path.is_file() else None
 
 
 def _load_run(runs: Path, run_id: str) -> tuple[Path, RunInfo]:
@@ -159,7 +177,15 @@ def _run(
     classifier = classifiers[args.classifier](context)
     try:
         return _execute_run(
-            args, classifier, previous, runs / run_id, set_path, (commit, dirty), started, now
+            args,
+            classifier,
+            previous,
+            runs / run_id,
+            set_path,
+            (commit, dirty),
+            started,
+            now,
+            _codes(data_dir),
         )
     finally:
         classifier.close()
@@ -174,6 +200,7 @@ def _execute_run(
     head: tuple[str, bool],
     started: datetime,
     now: Callable[[], datetime],
+    codes: RulingCodes | None = None,
 ) -> int:
     commit, dirty = head
     set_name = previous.set_name if previous else (args.set or "dev")
@@ -213,7 +240,7 @@ def _execute_run(
     print(f"run {info.run_id} ({info.classifier}, {set_name} set)", flush=True)
     _write_json(run_dir / "run.json", info)
     predictions = execute(cases, classifier.classify, run_dir / "predictions.jsonl")
-    metrics = score(cases, predictions)
+    metrics = score(cases, predictions, codes)
     _write_json(run_dir / "metrics.json", metrics)
     _write_json(run_dir / "run.json", info.model_copy(update={"finished_at": now()}))
     print(_table(metrics))
@@ -223,10 +250,10 @@ def _execute_run(
     return 0
 
 
-def _report(args: argparse.Namespace, evals_dir: Path) -> int:
+def _report(args: argparse.Namespace, data_dir: Path, evals_dir: Path) -> int:
     run_dir, info = _load_run(evals_dir / "runs", args.run_id)
     cases = _cases_for(evals_dir, info)
-    metrics = score(cases, read_predictions(run_dir / "predictions.jsonl"))
+    metrics = score(cases, read_predictions(run_dir / "predictions.jsonl"), _codes(data_dir))
     print(f"run {info.run_id} ({info.classifier}, {info.set_name} set)")
     print(_table(metrics))
     return 0
@@ -368,7 +395,7 @@ def main(
         if args.command == "run":
             return _run(args, data_dir, evals_dir, classifiers, git, now)
         if args.command == "report":
-            return _report(args, evals_dir)
+            return _report(args, data_dir, evals_dir)
         if args.command == "retrieval":
             return _retrieval(args, evals_dir, open_retriever, git)
         if args.command == "retrieval-rank":

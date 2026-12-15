@@ -471,3 +471,17 @@ def test_retrieval_unreachable_database_leaks_nothing(
     assert code == 1
     assert "database unreachable" in captured.err
     assert secret not in captured.out + captured.err
+
+
+def test_report_shows_citation_lines_when_the_manifest_exists(
+    evals: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    assert run(evals, "run", "--classifier", "perfect") == 0
+    assert "citation precision" not in capsys.readouterr().out
+    manifest = evals.parent / "data" / "manifest" / "rulings.csv"
+    manifest.parent.mkdir(parents=True)
+    manifest.write_text("ruling_number,tariffs\nN7,8504.40.9580\n", encoding="utf-8")
+    assert run(evals, "report", "20261209-120000-perfect-dev") == 0
+    out = capsys.readouterr().out
+    assert "cited and supported 6-digit" in out
+    assert "citation precision 6-digit" in out
