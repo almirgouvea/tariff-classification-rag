@@ -1,0 +1,29 @@
+{
+  "run_id": "20261215-195519-rag-vector-test",
+  "classifier": "rag-vector",
+  "config": {
+    "model": "claude-haiku-5-5",
+    "effort": "medium",
+    "max_tokens": "4096",
+    "structured_output": "json_schema",
+    "prompt_sha256": "37a4d30f75f3",
+    "hts_sha256": "f1451cfe71d2",
+    "price_input_per_mtok": "0.1",
+    "price_output_per_mtok": "0.5",
+    "collection": "sections__voyage-4-large",
+    "collection_inputs_sha256": "d0b7c9c71618f01266df27c47e41a56268faaf82b6816b6497654c869a6b81c4",
+    "collection_built_at": "2026-12-15T19:35:24.597061+00:00",
+    "embedding_model": "voyage-4-large",
+    "query_price_per_mtok": "0.12",
+    "k": "8",
+    "sources": "all"
+  },
+  "config_sha256": "68dd32d6b7683457779f6ca152bbbd4ab10e13eaa8710377366fa2c3628333bb",
+  "set_name": "test",
+  "set_sha256": "895a602f786eb0cffe2e6b2fa217e9ebeffc53ccd6b3e63d95aa175f64ddf70e",
+  "commit": "7e15de79fad38c75d99c882c3e2388a1330767d8",
+  "dirty": false,
+  "started_at": "2026-12-15T19:55:19.653808Z",
+  "finished_at": "2026-12-15T20:00:03.803686Z",
+  "n_cases": 55
+}
