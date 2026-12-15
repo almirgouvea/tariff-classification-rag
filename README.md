@@ -161,8 +161,9 @@ The index lives in a free [Supabase](https://supabase.com) project; embeddings c
 
 1. Create a Supabase project in the region nearest you (this project uses São Paulo).
 2. Copy the **session pooler** connection string (Connect → Session pooler; IPv4, port 5432) into `.env` as `DATABASE_URL`. The free direct connection is IPv6 only.
-3. Turn off the Data API (Project Settings → Data API): nothing uses it, and the index tables are hidden from it anyway.
-4. Create a key at [build.nvidia.com](https://build.nvidia.com) and put it in `.env` as `NVIDIA_API_KEY`.
+3. Enable the `vector` extension (Database → Extensions → vector).
+4. Turn off the Data API (Project Settings → Data API): nothing uses it, and the index tables are hidden from it anyway.
+5. Create a key at [build.nvidia.com](https://build.nvidia.com) and put it in `.env` as `NVIDIA_API_KEY`.
 
 ```bash
 uv run python -m tariff_classifier.ingestion build --dry-run   # local files only: counts and a review report
@@ -283,7 +284,7 @@ uv run python -m tariff_classifier.evaluation compare RUN_A RUN_B               
 | A collection is one chunking strategy with one embedding model | One table per experiment; overwrite the index each time | Stage 6 compares 2 × 2 collections side by side in the same database, and the collection name and hash enter the run configuration |
 | Rulings split by section (description, analysis, holding), each chunk starting with a context line (ruling, date, subject, section) | Fixed-size chunks; whole rulings | NY rulings follow a fixed template. A loose analysis sentence does not say which product it is about; the context line does. Header, address, greeting, boilerplate and signature are left out |
 | Personal data in three layers: requester names replaced by `[requester]`, independent detectors (honorific + name, email, phone, address), and the author's review of a dry run | Redaction only; reviewing 260 rulings by hand | Rulings are public, but this project should not republish names. Redaction misses names in the body; a ruling with any detector hit is left out whole (4 of 260, all a brand starting with "Dr."). Losing a few rulings is better than publishing a name |
-| `nvidia/nemotron-3-embed-1b` (2,048 dimensions) through NVIDIA's free trial endpoint | OpenAI `text-embedding-3-small`; Voyage | Free, and the weights are open: if the trial endpoint changes, the same model can run elsewhere and the vectors stay valid. The LLM was not given a free trial endpoint (stage 4) because it has no such way out. Stage 6 adds a second model for comparison |
+| `nvidia/nemotron-3.5-embed-1b` (2,048 dimensions) through NVIDIA's free trial endpoint | OpenAI `text-embedding-3-small`; Voyage; the 8B version (4,096 dimensions) | Free, and the weights are open: if the trial endpoint changes, the same model can run elsewhere and the vectors stay valid. The trial does change: the first choice, `nemotron-3-embed-1b`, had been retired from it (HTTP 410) by the time of the first build. The LLM was not given a free trial endpoint (stage 4) because it has no such way out. Stage 6 adds a second model for comparison |
 | Exact vector search, no HNSW index | An approximate (HNSW) index | About 2,000 chunks per collection scan in milliseconds. An approximate index would mix index recall into the stage 6 comparison of models |
 | A collection is rebuilt in one transaction that ends by checking the exclusions | Insert in place; check before writing | Readers see the old version until the commit; a failure or a dropped connection leaves it untouched; an excluded ruling that reached the index rolls everything back (rule 5) |
 | Index tables in their own `rag` schema, with every grant to `anon` and `authenticated` revoked | The `public` schema | Supabase's Data API exposes `public` with the project's public key. Writable chunks would let anyone plant a prompt injection; the Data API is also turned off |

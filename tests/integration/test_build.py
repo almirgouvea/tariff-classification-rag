@@ -12,7 +12,7 @@ from tests.unit.ingestion.test_cli import make_data
 
 pytestmark = pytest.mark.integration
 
-COLLECTION = "sections__nemotron-3-embed-1b"
+COLLECTION = "sections__nemotron-3.5-embed-1b"
 
 
 def test_build_end_to_end(tmp_path: Path, database_url: str) -> None:

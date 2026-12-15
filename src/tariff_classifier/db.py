@@ -9,6 +9,10 @@ class DatabaseUnhealthyError(RuntimeError):
     """The database is unreachable, misconfigured, or missing the pgvector extension."""
 
 
+class ExtensionMissingError(DatabaseUnhealthyError):
+    """Connected, but the pgvector extension is not enabled in this database."""
+
+
 def check_health(database_url: str, timeout_s: float = 3.0) -> str:
     """Connect, confirm pgvector is installed, and return its version.
 
@@ -39,6 +43,6 @@ def check_health(database_url: str, timeout_s: float = 3.0) -> str:
             raise DatabaseUnhealthyError(f"health query failed: {exc}") from exc
 
     if row is None:
-        raise DatabaseUnhealthyError("pgvector extension not installed")
+        raise ExtensionMissingError("pgvector extension not installed")
     version: str = row[0]
     return version

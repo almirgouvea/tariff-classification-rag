@@ -1,9 +1,10 @@
 """Embedding models for the index, behind LangChain's `Embeddings` interface.
 
-The first model is NVIDIA's `nemotron-3-embed-1b`, through the free trial endpoint of
-build.nvidia.com: open weights (OpenMDW 1.1), so the vectors stay valid if the trial
-changes, since the same model can run elsewhere. Documents are embedded as "passage";
-questions (stage 6) as "query".
+The first model is NVIDIA's `nemotron-3.5-embed-1b`, through the free trial endpoint of
+build.nvidia.com: open weights, so the vectors stay valid if the trial changes, since the
+same model can run elsewhere. Documents are embedded as "passage"; questions (stage 6) as
+"query". (Its predecessor, `nemotron-3-embed-1b`, was retired from the endpoint on
+2026-11-23; trial models come and go, which is why the model id and check date are recorded.)
 
 Calls go in batches with a pause between them (the trial limit is not published; users
 report about 40 requests per minute), and a failing batch is retried a few times. When it
@@ -37,9 +38,9 @@ class EmbeddingSpec(BaseModel):
 
 
 EMBEDDINGS: Final[dict[str, EmbeddingSpec]] = {
-    "nemotron-3-embed-1b": EmbeddingSpec(
-        name="nemotron-3-embed-1b",
-        model_id="nvidia/nemotron-3-embed-1b",
+    "nemotron-3.5-embed-1b": EmbeddingSpec(
+        name="nemotron-3.5-embed-1b",
+        model_id="nvidia/nemotron-3.5-embed-1b",
         dimensions=2048,
         price_per_mtok=0.0,  # free trial endpoint
         checked_on="2026-12-15",
