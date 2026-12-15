@@ -13,9 +13,9 @@ Questions are user text: they reach SQL only as the embedding, a query parameter
 connection is read-only for the session, since searching never needs to write.
 """
 
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from datetime import datetime
-from typing import Final, Literal
+from typing import Any, Final, Literal
 
 import psycopg
 from langchain_core.callbacks import CallbackManagerForRetrieverRun
@@ -33,14 +33,37 @@ UNREACHABLE: Final = (
     "database unreachable: check DATABASE_URL and that the Supabase project is not paused"
 )
 
-_SEARCH: Final = """
-SELECT c.id, c.text, c.section, d.source, d.ref, d.codes, d.ruling_date, d.codes_current,
-       d.url, c.embedding <=> %s::vector AS distance
+# The chunk and document columns every search returns, before its own score column.
+CHUNK_COLUMNS: Final = (
+    "c.id, c.text, c.section, d.source, d.ref, d.codes, d.ruling_date, d.codes_current, d.url"
+)
+
+_SEARCH: Final = f"""
+SELECT {CHUNK_COLUMNS}, c.embedding <=> %s::vector AS distance
 FROM rag.chunks c JOIN rag.documents d ON d.id = c.document_id
 WHERE c.collection = %s AND (%s = 'all' OR d.source = 'ruling')
 ORDER BY distance, c.id
 LIMIT %s
 """
+
+
+def chunk_document(row: Sequence[Any], score_key: str) -> Document:
+    """A Document from the CHUNK_COLUMNS of a row followed by one score column."""
+    chunk_id, text, section, source, ref, codes, ruling_date, codes_current, url, score = row
+    return Document(
+        page_content=text,
+        metadata={
+            "chunk_id": int(chunk_id),
+            "source": source,
+            "ref": ref,
+            "section": section,
+            "codes": list(codes),
+            "ruling_date": ruling_date.isoformat() if ruling_date else None,
+            "codes_current": bool(codes_current),
+            "url": url,
+            score_key: float(score),
+        },
+    )
 
 
 class StoredCollection(BaseModel):
@@ -114,31 +137,4 @@ class PgVectorRetriever(BaseRetriever):
             rows = conn.execute(
                 _SEARCH, (vector_literal(vector), self.collection, self.sources, self.k)
             ).fetchall()
-        return [
-            Document(
-                page_content=text,
-                metadata={
-                    "chunk_id": int(chunk_id),
-                    "source": source,
-                    "ref": ref,
-                    "section": section,
-                    "codes": list(codes),
-                    "ruling_date": ruling_date.isoformat() if ruling_date else None,
-                    "codes_current": bool(codes_current),
-                    "url": url,
-                    "distance": float(distance),
-                },
-            )
-            for (
-                chunk_id,
-                text,
-                section,
-                source,
-                ref,
-                codes,
-                ruling_date,
-                codes_current,
-                url,
-                distance,
-            ) in rows
-        ]
+        return [chunk_document(row, "distance") for row in rows]
