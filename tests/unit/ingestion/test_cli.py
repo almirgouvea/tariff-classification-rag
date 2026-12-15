@@ -10,7 +10,7 @@ from langchain_core.embeddings import Embeddings
 from pydantic import SecretStr
 
 from tariff_classifier.config import Settings
-from tariff_classifier.db import DatabaseUnhealthyError
+from tariff_classifier.db import DatabaseUnhealthyError, ExtensionMissingError
 from tariff_classifier.ingestion.cli import main
 from tariff_classifier.ingestion.corpus import DocumentDraft
 from tariff_classifier.ingestion.embedding import EMBEDDINGS, EmbeddingSpec
@@ -20,7 +20,7 @@ from tests.unit.ingestion.letters import DEFAULT_DESCRIPTION, letter
 from tests.unit.ingestion.test_corpus import COLUMNS, row
 from tests.unit.ingestion.test_hts_lines import ROWS
 
-COLLECTION = "sections__nemotron-3-embed-1b"
+COLLECTION = "sections__nemotron-3.5-embed-1b"
 SECRET = "LEAK" + "PASS"
 NUMBERS = ("N300001", "N300002")
 
@@ -146,9 +146,9 @@ def test_excluded_ruling_never_reaches_write(tmp_path: Path) -> None:
 
 
 def test_cost_above_zero_asks_and_no_stops(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    spec = EMBEDDINGS["nemotron-3-embed-1b"]
+    spec = EMBEDDINGS["nemotron-3.5-embed-1b"]
     monkeypatch.setitem(
-        EMBEDDINGS, "nemotron-3-embed-1b", spec.model_copy(update={"price_per_mtok": 1.0})
+        EMBEDDINGS, "nemotron-3.5-embed-1b", spec.model_copy(update={"price_per_mtok": 1.0})
     )
     data, evals = make_data(tmp_path)
     asked: list[str] = []
@@ -241,3 +241,26 @@ def test_database_error_during_write_leaks_no_secret(
     assert code == 1
     assert "OperationalError" in out.err
     assert SECRET not in out.out + out.err
+
+
+def test_missing_pgvector_says_how_to_enable_it(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    data, evals = make_data(tmp_path)
+
+    def no_vector(_url: str) -> str:
+        raise ExtensionMissingError("pgvector extension not installed")
+
+    code = main(
+        ["build", "--yes"],
+        data_dir=data,
+        evals_dir=evals,
+        load_settings=settings,
+        make_embeddings=boom,
+        write=boom,
+        health=no_vector,
+    )
+    err = capsys.readouterr().err
+    assert code == 1
+    assert "enable the vector extension" in err
+    assert "database unreachable" not in err

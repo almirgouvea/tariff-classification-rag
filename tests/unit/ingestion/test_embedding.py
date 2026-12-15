@@ -43,8 +43,8 @@ def no_sleep(_: float) -> None:
 
 
 def test_the_nvidia_model_is_registered() -> None:
-    spec = EMBEDDINGS["nemotron-3-embed-1b"]
-    assert spec.model_id == "nvidia/nemotron-3-embed-1b"
+    spec = EMBEDDINGS["nemotron-3.5-embed-1b"]
+    assert spec.model_id == "nvidia/nemotron-3.5-embed-1b"
     assert spec.dimensions == 2048
     assert spec.price_per_mtok == 0.0
     assert spec.checked_on == "2026-12-15"
@@ -86,7 +86,7 @@ def test_wrong_dimension_is_refused() -> None:
 def test_missing_key_is_reported() -> None:
     settings = Settings(_env_file=None, database_url=DB_URL)
     with pytest.raises(IngestError, match="NVIDIA_API_KEY is not set"):
-        build_embeddings(EMBEDDINGS["nemotron-3-embed-1b"], settings)
+        build_embeddings(EMBEDDINGS["nemotron-3.5-embed-1b"], settings)
 
 
 def test_builds_nvidia_embeddings_with_model_and_no_truncation(
@@ -104,7 +104,7 @@ def test_builds_nvidia_embeddings_with_model_and_no_truncation(
         database_url=DB_URL,
         nvidia_api_key=SecretStr("nvapi-x"),
     )
-    build_embeddings(EMBEDDINGS["nemotron-3-embed-1b"], settings)
-    assert captured["model"] == "nvidia/nemotron-3-embed-1b"
+    build_embeddings(EMBEDDINGS["nemotron-3.5-embed-1b"], settings)
+    assert captured["model"] == "nvidia/nemotron-3.5-embed-1b"
     assert captured["truncate"] == "NONE"
     assert captured["api_key"] == "nvapi-x"

@@ -161,8 +161,9 @@ The index lives in a free [Supabase](https://supabase.com) project; embeddings c
 
 1. Create a Supabase project in the region nearest you (this project uses São Paulo).
 2. Copy the **session pooler** connection string (Connect → Session pooler; IPv4, port 5432) into `.env` as `DATABASE_URL`. The free direct connection is IPv6 only.
-3. Turn off the Data API (Project Settings → Data API): nothing uses it, and the index tables are hidden from it anyway.
-4. Create a key at [build.nvidia.com](https://build.nvidia.com) and put it in `.env` as `NVIDIA_API_KEY`.
+3. Enable the `vector` extension (Database → Extensions → vector).
+4. Turn off the Data API (Project Settings → Data API): nothing uses it, and the index tables are hidden from it anyway.
+5. Create a key at [build.nvidia.com](https://build.nvidia.com) and put it in `.env` as `NVIDIA_API_KEY`.
 
 ```bash
 uv run python -m tariff_classifier.ingestion build --dry-run   # local files only: counts and a review report
@@ -182,7 +183,7 @@ Each stage ends with something working. No improvement is accepted without a num
 | 2 ✅ | Hold out dev and test sets (50 + 50 rulings, plus 10 out-of-scope cases) | Candidate funnel, cases per heading |
 | 3 ✅ | Evaluation harness, with two trivial floors | Accuracy at 4, 6 and 8 digits, abstention, cost, latency |
 | 4 ✅ | **Baseline:** LLM only (Claude Haiku 5.5), no retrieval, via LangChain, traced in Langfuse | Baseline, cost, latency |
-| 5 | Ingestion pipeline: extract, split by document structure, embed | — |
+| 5 ✅ | Ingestion pipeline: extract, split by document structure, embed | Chunks per section, rulings refused for personal data |
 | 6 | Vector RAG, comparing 2 embedding models and 2 chunking strategies | Retrieval hit@5, accuracy, cost, citation quality |
 | 7 | Hybrid search and reranking | With vs. without reranking |
 | 8 | FastAPI service, failure handling, evals in GitHub Actions | Cost and latency per question |
@@ -222,6 +223,7 @@ uv run python -m tariff_classifier.evaluation compare RUN_A RUN_B               
 - **Cost** is computed from the token counts the provider reports, at the list price recorded in the run's configuration; an answer that was billed but abstained still counts its cost.
 - **The floors:** "most common code" always answers the code most frequent among the rulings left in the index. It scores 1 of 50, which shows that no single code dominates the evaluation sets.
 - **The LLM-only baseline** beats the most-common floor on every level (McNemar p < 0.001 at 4, 6 and 8 digits). When it gives a valid code it is usually right (72% at 6 digits on test), but 20 of its 21 in-scope abstentions on test are codes the HTS does not have. On the dev set, 8 of 15 such codes had the right first 6 digits, and some were lines from older HTS editions (8539.50, split in 2022). Without retrieval the model knows the product but not the current schedule; that is what retrieval has to fix. On the dev set it scored 48% [34.8–61.5] at 6 digits.
+- **The search index (stage 5)** holds 256 NY chapter 85 rulings (252 description, 144 analysis and 255 holding chunks) and the 982 current HTS chapter 85 lines: 1,633 chunks embedded with `nemotron-3.5-embed-1b` in about 2.5 minutes, at no cost. Four rulings were left out for possible personal data, and none of the 118 excluded rulings is in it. Its inputs, counts and ruling numbers are in [`data/manifest/index_sections__nemotron-3.5-embed-1b.json`](data/manifest/index_sections__nemotron-3.5-embed-1b.json).
 
 ## Design decisions
 
@@ -283,7 +285,7 @@ uv run python -m tariff_classifier.evaluation compare RUN_A RUN_B               
 | A collection is one chunking strategy with one embedding model | One table per experiment; overwrite the index each time | Stage 6 compares 2 × 2 collections side by side in the same database, and the collection name and hash enter the run configuration |
 | Rulings split by section (description, analysis, holding), each chunk starting with a context line (ruling, date, subject, section) | Fixed-size chunks; whole rulings | NY rulings follow a fixed template. A loose analysis sentence does not say which product it is about; the context line does. Header, address, greeting, boilerplate and signature are left out |
 | Personal data in three layers: requester names replaced by `[requester]`, independent detectors (honorific + name, email, phone, address), and the author's review of a dry run | Redaction only; reviewing 260 rulings by hand | Rulings are public, but this project should not republish names. Redaction misses names in the body; a ruling with any detector hit is left out whole (4 of 260, all a brand starting with "Dr."). Losing a few rulings is better than publishing a name |
-| `nvidia/nemotron-3-embed-1b` (2,048 dimensions) through NVIDIA's free trial endpoint | OpenAI `text-embedding-3-small`; Voyage | Free, and the weights are open: if the trial endpoint changes, the same model can run elsewhere and the vectors stay valid. The LLM was not given a free trial endpoint (stage 4) because it has no such way out. Stage 6 adds a second model for comparison |
+| `nvidia/nemotron-3.5-embed-1b` (2,048 dimensions) through NVIDIA's free trial endpoint | OpenAI `text-embedding-3-small`; Voyage; the 8B version (4,096 dimensions) | Free, and the weights are open: if the trial endpoint changes, the same model can run elsewhere and the vectors stay valid. The trial does change: the first choice, `nemotron-3-embed-1b`, had been retired from it (HTTP 410) by the time of the first build. The LLM was not given a free trial endpoint (stage 4) because it has no such way out. Stage 6 adds a second model for comparison |
 | Exact vector search, no HNSW index | An approximate (HNSW) index | About 2,000 chunks per collection scan in milliseconds. An approximate index would mix index recall into the stage 6 comparison of models |
 | A collection is rebuilt in one transaction that ends by checking the exclusions | Insert in place; check before writing | Readers see the old version until the commit; a failure or a dropped connection leaves it untouched; an excluded ruling that reached the index rolls everything back (rule 5) |
 | Index tables in their own `rag` schema, with every grant to `anon` and `authenticated` revoked | The `public` schema | Supabase's Data API exposes `public` with the project's public key. Writable chunks would let anyone plant a prompt injection; the Data API is also turned off |

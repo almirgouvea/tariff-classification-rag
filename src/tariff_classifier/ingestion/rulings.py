@@ -23,7 +23,15 @@ _GREETING_END = re.compile(r"[:\r\n]")
 _GREETING_MAX = 80
 _RE_LINE = re.compile(r"RE:|\b[Rr]e:")
 _LINES = re.compile(r"[\r\n]+")
-_SENTENCE_BREAK = re.compile(r"(?<=[.!?])\s+(?=[A-Z(])")
+_CONTINUATION = re.compile(r"[a-z]")
+_SENTENCE_END = re.compile(r"[.!?:;][\"'\u201d)]*$")
+# A sentence ends at . ! or ?, possibly followed by a closing quote or parenthesis; after a
+# closing quote the space is sometimes missing ("will be Free.\u201dThe applicable ...").
+_SENTENCE_BREAK = re.compile(r"(?<=[.!?])\s+(?=[A-Z(])|(?<=[.!?][\"'\u201d)])\s*(?=[A-Z(])")
+# Some recent rulings lose the space after a period ("ruling.The merchandise"). A period
+# after a lowercase letter or digit, followed by a capitalized word, is a break even then;
+# "U.S.Market" (uppercase before the period) and "1.5" (no capital after it) are not.
+_GLUED_BREAK = re.compile(r"(?<=[a-z0-9)]\.)(?=[A-Z][a-z])")
 # A sentence break right after one of these is not a break.
 _ABBREVIATIONS = (
     "U.S.",
@@ -52,7 +60,10 @@ _CLOSING = re.compile(
 )
 _DROPPED_START = re.compile(
     r"(?:In your letter dated|This is in response to your letter"
-    r"|The rate of duty|The general rate of duty)",
+    r"|The rate of duty|The general rate of duty"
+    # The request opener ("..., you requested a ruling on behalf of your client, X") names
+    # the importer and says nothing about the product. Its date part sits on its own line.
+    r"|,?\s*you (?:have )?requested an? (?:tariff classification )?ruling)",
     re.IGNORECASE,
 )
 # Referrals to other agencies or offices (admissibility, FDA, FCC): non-tariff matters, out of
@@ -62,10 +73,33 @@ _REFERRAL = re.compile(
     r"|\byou may write to\b",
     re.IGNORECASE,
 )
+# A line that is only a date: what is left of "In your letter dated" split over lines.
+_DATE_ONLY = re.compile(
+    r"(?:January|February|March|April|May|June|July|August|September|October|November"
+    r"|December)\s+\d{1,2},\s+\d{4}\.?",
+)
+# Duty rates and surcharge notices: the product classifies goods; rates are out of scope, and
+# these sentences carry no classification reasoning.
+_DUTY_NOTICE = re.compile(
+    r"cited above are current as of|\bduty rate will be\b|\bad valorem rate of duty\b"
+    r"|\bexcepted subheading\b|^(?:At )?the time of entry\b|\bPresidential proclamation\b"
+    r"|\badditional (?:tariffs|duties)\b|\bReciprocal Tariffs\b"
+    r"|^At this time,? (?:products|your product)\b",
+    re.IGNORECASE,
+)
+# Fewer words than this is a fragment of a sentence broken across lines ("At", "of duty."),
+# except CBP's verdict on the requester's suggested code, which must stay with it.
+_MIN_WORDS = 3
+_VERDICT = re.compile(r"We (?:dis)?agree\.?", re.IGNORECASE)
 # Section 301 and other chapter 99 surcharges: out of scope for classification.
 _CHAPTER_99 = re.compile(r"\bChapter 99\b|\b99\d\d\.\d\d", re.IGNORECASE)
 _HOLDING = re.compile(
     r"applicable subheading|will be classified|is classifiable|are classifiable", re.IGNORECASE
+)
+# Where a holding glued to boilerplate starts.
+_HOLDING_START = re.compile(
+    r"(?:\b(?:As such|Accordingly|Therefore|Thus|Consequently),\s+)?\bthe applicable subheading",
+    re.IGNORECASE,
 )
 _ANALYSIS = re.compile(
     r"\bGRIs?\b|General Rules? of Interpretation|Explanatory Notes?|\b(?:sub)?headings?\b"
@@ -98,13 +132,31 @@ def split_sentences(text: str) -> list[str]:
             merged[-1] = f"{merged[-1]} {piece}"
         else:
             merged.append(piece)
-    return merged
+    return [part for sentence in merged for part in _GLUED_BREAK.split(sentence)]
+
+
+def _joined_lines(body: str) -> list[str]:
+    """The body's lines, with a sentence broken across lines put back together.
+
+    A line continues the previous one when the previous one does not end a sentence and the
+    line starts with a lowercase letter ("inside the XRANGE" / "lithium-ion battery pack").
+    """
+    lines: list[str] = []
+    for raw in _LINES.split(body):
+        line = _clean(raw)
+        if not line:
+            continue
+        if lines and _CONTINUATION.match(line) and not _SENTENCE_END.search(lines[-1]):
+            lines[-1] = f"{lines[-1]} {line}"
+        else:
+            lines.append(line)
+    return lines
 
 
 def _sentences_by_line(body: str) -> list[tuple[int, str]]:
     """Every sentence of the body, tagged with the line it came from."""
     tagged = []
-    for index, line in enumerate(_LINES.split(body)):
+    for index, line in enumerate(_joined_lines(body)):
         for sentence in split_sentences(_clean(line)):
             if cleaned := _clean(sentence):
                 tagged.append((index, cleaned))
@@ -116,16 +168,32 @@ def _subject(head: str) -> str:
     return _clean(head[match.end() :]) if match else ""
 
 
+def _dropped(sentence: str) -> bool:
+    return bool(
+        _DROPPED_START.match(sentence)
+        or _DATE_ONLY.fullmatch(sentence)
+        or _DUTY_NOTICE.search(sentence)
+        or (len(sentence.split()) < _MIN_WORDS and not _VERDICT.fullmatch(sentence))
+        or _CHAPTER_99.search(sentence)
+        or _REFERRAL.search(sentence)
+    )
+
+
 def _body_sentences(tagged: list[tuple[int, str]]) -> list[tuple[int, str]]:
     kept = []
     for line, sentence in tagged:
         if _CLOSING.match(sentence):
             break
-        if (
-            _DROPPED_START.match(sentence)
-            or _CHAPTER_99.search(sentence)
-            or _REFERRAL.search(sentence)
-        ):
+        if _dropped(sentence) and _HOLDING.search(sentence):
+            # A holding glued to boilerplate with no sentence break ("...ad valorem The
+            # applicable subheading..."): keep the holding, drop what comes before it.
+            start = _HOLDING_START.search(sentence)
+            if start is None:
+                continue
+            sentence = sentence[start.start() :]
+            if _DROPPED_START.match(sentence):
+                continue
+        elif _dropped(sentence):
             continue
         kept.append((line, sentence))
     return kept

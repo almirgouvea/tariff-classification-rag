@@ -21,7 +21,7 @@ from langchain_core.embeddings import Embeddings
 from pydantic import ValidationError
 
 from tariff_classifier.config import Settings
-from tariff_classifier.db import DatabaseUnhealthyError, check_health
+from tariff_classifier.db import DatabaseUnhealthyError, ExtensionMissingError, check_health
 from tariff_classifier.evalset.pool import read_manifest
 from tariff_classifier.evaluation.runner import file_sha256
 from tariff_classifier.ingestion.corpus import Corpus, DocumentDraft, build_corpus, read_exclusions
@@ -47,6 +47,10 @@ CHUNKINGS = ("sections",)
 SAMPLE_SIZE = 20
 SAMPLE_SEED = 20261215
 UNREACHABLE = "database unreachable: check DATABASE_URL and that the Supabase project is not paused"
+NO_VECTOR = (
+    "pgvector is not enabled in this database: enable the vector extension "
+    "(Supabase: Database > Extensions > vector)"
+)
 
 Write = Callable[
     [str, CollectionInfo, Sequence[DocumentDraft], Sequence[Sequence[float]], frozenset[str]],
@@ -176,6 +180,9 @@ def _build(
     settings = load_settings()
     try:
         version = health(settings.database_url)
+    except ExtensionMissingError:
+        print(NO_VECTOR, file=sys.stderr)
+        return 1
     except DatabaseUnhealthyError:
         print(UNREACHABLE, file=sys.stderr)
         return 1
