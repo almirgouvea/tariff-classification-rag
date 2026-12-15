@@ -10,8 +10,10 @@ import sys
 from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Literal
+from typing import Final, Literal
 
+import psycopg
+from langchain_core.retrievers import BaseRetriever
 from pydantic import SecretStr, ValidationError
 
 from tariff_classifier.config import Settings
@@ -19,6 +21,9 @@ from tariff_classifier.domain.models import Classification
 from tariff_classifier.evalset.pool import read_manifest
 from tariff_classifier.evaluation.baselines import always_abstain, most_common_code
 from tariff_classifier.evaluation.runner import Classify, RunError, file_sha256
+from tariff_classifier.ingestion.embedding import EmbeddingSpec, build_embeddings, spec_for_model_id
+from tariff_classifier.ingestion.errors import IngestError
+from tariff_classifier.rag.answer import RagAnswer
 from tariff_classifier.rag.llm_only import (
     EFFORT,
     MAX_TOKENS,
@@ -29,8 +34,17 @@ from tariff_classifier.rag.llm_only import (
     build_structured_model,
 )
 from tariff_classifier.rag.pricing import PRICES
-from tariff_classifier.rag.prompt import prompt_sha256
+from tariff_classifier.rag.prompt import prompt_sha256, rag_prompt_sha256
 from tariff_classifier.rag.tracing import langfuse_tracing
+from tariff_classifier.rag.vector_rag import VectorRagClassifier
+from tariff_classifier.retrieval.errors import RetrievalError
+from tariff_classifier.retrieval.vector import (
+    PgVectorRetriever,
+    Sources,
+    StoredCollection,
+    connect_readonly,
+    read_collection,
+)
 from tariff_classifier.sources.hts import load_hts_codes
 
 
@@ -44,6 +58,8 @@ class FactoryContext:
     index_exclusions: frozenset[str]
     run_id: str
     set_name: Literal["dev", "test"]
+    collection: str | None = None  # rag-vector only
+    sources: Sources = "all"
 
 
 @dataclass(frozen=True)
@@ -103,6 +119,40 @@ def _load_settings(load: Callable[[], Settings]) -> Settings:
         ) from None
 
 
+# A retriever over one collection, the collection as stored, and its embedding model.
+OpenRetriever = Callable[[str, Sources, int], tuple[BaseRetriever, StoredCollection, EmbeddingSpec]]
+
+
+def open_retriever(
+    collection: str,
+    sources: Sources,
+    k: int,
+    load_settings: Callable[[], Settings] = Settings,
+) -> tuple[PgVectorRetriever, StoredCollection, EmbeddingSpec]:
+    """A read-only retriever over `collection`, using the embedding model it was built with."""
+    settings = _load_settings(load_settings)
+    url = settings.database_url
+    try:
+        with connect_readonly(url) as conn:
+            stored = read_collection(conn, collection)
+        spec = spec_for_model_id(stored.embedding_model)
+        embeddings = build_embeddings(spec, settings)
+    except (RetrievalError, IngestError) as error:
+        raise RunError(str(error)) from None
+    except psycopg.Error as error:
+        # Server messages can echo connection details: the class name only (rule 7).
+        raise RunError(f"database error ({type(error).__name__})") from None
+    retriever = PgVectorRetriever(
+        connect=lambda: connect_readonly(url),
+        collection=collection,
+        embedding_model=stored.embedding_model,
+        embeddings=embeddings,
+        k=k,
+        sources=sources,
+    )
+    return retriever, stored, spec
+
+
 def make_llm_only(
     load_settings: Callable[[], Settings] = Settings,
     build_model: Callable[[SecretStr], StructuredModel] = build_structured_model,
@@ -141,8 +191,67 @@ def make_llm_only(
     return factory
 
 
+K_PROMPT: Final = 8  # chunks in the prompt (the selection metric is hit@8)
+
+
+def make_rag_vector(
+    load_settings: Callable[[], Settings] = Settings,
+    build_model: Callable[[SecretStr, type[RagAnswer]], StructuredModel] = build_structured_model,
+    open_retriever: OpenRetriever = open_retriever,
+) -> Factory:
+    """Vector RAG: the K_PROMPT nearest chunks of one collection as evidence for Haiku 5.5."""
+
+    def factory(context: FactoryContext) -> Classifier:
+        if context.collection is None:
+            raise RunError("rag-vector needs --collection")
+        settings = _load_settings(load_settings)
+        if settings.anthropic_api_key is None:
+            raise RunError("ANTHROPIC_API_KEY is not set: add it to .env")
+        valid_codes, hts_sha = _valid_codes(context.data_dir)
+        retriever, stored, spec = open_retriever(context.collection, context.sources, K_PROMPT)
+        price = PRICES[MODEL]
+        tracing = langfuse_tracing(
+            settings,
+            session_id=context.run_id,
+            tags=["rag-vector", context.set_name, context.collection],
+        )
+        if tracing is None:
+            print("Langfuse keys not set: running without traces", file=sys.stderr)
+        classify = VectorRagClassifier(
+            retriever,
+            build_model(settings.anthropic_api_key, RagAnswer),
+            valid_codes=valid_codes,
+            price=price,
+            query_price_per_mtok=spec.price_per_mtok,
+            invoke_config=tracing.config if tracing else None,
+        )
+        # built_at too: a rebuild with the same inputs still makes new vectors, so resuming
+        # a run across a rebuild is refused.
+        config = {
+            "model": MODEL,
+            "effort": EFFORT,
+            "max_tokens": str(MAX_TOKENS),
+            "structured_output": STRUCTURED_OUTPUT,
+            "prompt_sha256": rag_prompt_sha256(),
+            "hts_sha256": hts_sha,
+            "price_input_per_mtok": str(price.input_per_mtok),
+            "price_output_per_mtok": str(price.output_per_mtok),
+            "collection": stored.name,
+            "collection_inputs_sha256": stored.inputs_sha256,
+            "collection_built_at": stored.built_at.isoformat(),
+            "embedding_model": spec.model_id,
+            "query_price_per_mtok": str(spec.price_per_mtok),
+            "k": str(K_PROMPT),
+            "sources": context.sources,
+        }
+        return Classifier(classify, config, tracing.close if tracing else _nothing)
+
+    return factory
+
+
 CLASSIFIERS: dict[str, Factory] = {
     "always-abstain": _always_abstain,
     "most-common": _most_common,
     "llm-only": make_llm_only(),
+    "rag-vector": make_rag_vector(),
 }

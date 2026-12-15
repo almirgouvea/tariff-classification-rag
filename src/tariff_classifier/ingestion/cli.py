@@ -43,7 +43,7 @@ from tariff_classifier.ingestion.manifest import (
 from tariff_classifier.ingestion.store import CollectionInfo, apply_schema, rebuild_collection
 from tariff_classifier.sources.cross import RulingStore
 
-CHUNKINGS = ("sections",)
+CHUNKINGS = ("sections", "windows")
 SAMPLE_SIZE = 20
 SAMPLE_SEED = 20261215
 UNREACHABLE = "database unreachable: check DATABASE_URL and that the Supabase project is not paused"
@@ -158,7 +158,7 @@ def _build(
     rows = read_manifest(manifest_path)
     texts = _texts(RulingStore(data_dir / "raw" / "cross"), [r["ruling_number"] for r in rows])
     hts_path = _hts_file(data_dir / "raw" / "hts")
-    corpus = build_corpus(rows, excluded, texts, load_hts_lines(hts_path))
+    corpus = build_corpus(rows, excluded, texts, load_hts_lines(hts_path), chunking=args.chunking)
 
     print(f"collection {collection}")
     for key, value in corpus.counts.items():
@@ -191,7 +191,13 @@ def _build(
     texts_to_embed = [chunk.text for d in corpus.documents for chunk in d.chunks]
     print(f"embedding {len(texts_to_embed)} chunks with {spec.model_id}")
     embeddings = make_embeddings(spec, settings)
-    vectors = embed_texts(embeddings, texts_to_embed, dimensions=spec.dimensions)
+    vectors = embed_texts(
+        embeddings,
+        texts_to_embed,
+        dimensions=spec.dimensions,
+        batch_size=spec.batch_size,
+        pause_s=spec.pause_s,
+    )
 
     hashes = (
         file_sha256(manifest_path),

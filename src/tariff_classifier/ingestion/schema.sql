@@ -32,12 +32,18 @@ CREATE TABLE IF NOT EXISTS rag.chunks (
     id bigserial PRIMARY KEY,
     document_id bigint NOT NULL REFERENCES rag.documents (id) ON DELETE CASCADE,
     collection text NOT NULL,
-    section text NOT NULL CHECK (section IN ('description', 'analysis', 'holding', 'hts_line')),
+    section text NOT NULL CHECK (section IN ('description', 'analysis', 'holding', 'hts_line', 'window')),
     position int NOT NULL,
     text text NOT NULL,
     tokens int NOT NULL,
     embedding vector NOT NULL
 );
+
+-- CREATE TABLE IF NOT EXISTS leaves an existing table as it was: bring the allowed sections up
+-- to date (stage 6 added 'window').
+ALTER TABLE rag.chunks DROP CONSTRAINT IF EXISTS chunks_section_check;
+ALTER TABLE rag.chunks ADD CONSTRAINT chunks_section_check
+    CHECK (section IN ('description', 'analysis', 'holding', 'hts_line', 'window'));
 
 CREATE INDEX IF NOT EXISTS chunks_collection_idx ON rag.chunks (collection);
 

@@ -18,10 +18,16 @@ from pydantic import BaseModel, ConfigDict
 
 from tariff_classifier.domain.models import HTSCode
 from tariff_classifier.evalset.redact import common_words, redact, requester_terms
-from tariff_classifier.ingestion.chunking import ChunkDraft, estimate_tokens, ruling_chunks
+from tariff_classifier.ingestion.chunking import (
+    ChunkDraft,
+    Chunking,
+    estimate_tokens,
+    ruling_chunks,
+)
 from tariff_classifier.ingestion.hts_lines import HtsLine
 from tariff_classifier.ingestion.personal import personal_data_hits
 from tariff_classifier.ingestion.rulings import RulingSections, split_ruling
+from tariff_classifier.ingestion.windows import window_chunks
 
 RULING_URL = "https://rulings.cbp.gov/ruling/{number}"
 _CHAPTER = "85"
@@ -40,6 +46,7 @@ COUNT_KEYS = (
     "chunks_description",
     "chunks_analysis",
     "chunks_holding",
+    "chunks_window",
     "hts_lines",
 )
 
@@ -151,6 +158,8 @@ def build_corpus(
     excluded: frozenset[str],
     texts: Mapping[str, str],
     hts: Sequence[HtsLine],
+    *,
+    chunking: Chunking = "sections",
 ) -> Corpus:
     counts: Counter[str] = Counter({key: 0 for key in COUNT_KEYS})
     counts["manifest_rows"] = len(rows)
@@ -171,7 +180,8 @@ def build_corpus(
         number = row["ruling_number"]
         sections = _redacted(split[number], requester_terms(texts[number], common))
         codes_current = row.get("codes_in_hts") == "all"
-        chunks = ruling_chunks(
+        cut = window_chunks if chunking == "windows" else ruling_chunks
+        chunks = cut(
             number,
             date.fromisoformat(row["ruling_date"]),
             sections,

@@ -6,15 +6,16 @@ and it is embedded together with the body. Sections are cut into groups of whole
 under a token budget; a paragraph longer than the budget is cut at sentence boundaries.
 """
 
-import math
 from datetime import date
 from typing import Final, Literal
 
 from pydantic import BaseModel, ConfigDict
 
 from tariff_classifier.ingestion.rulings import RulingSections, split_sentences
+from tariff_classifier.tokens import estimate_tokens as estimate_tokens
 
-Section = Literal["description", "analysis", "holding", "hts_line"]
+Section = Literal["description", "analysis", "holding", "hts_line", "window"]
+Chunking = Literal["sections", "windows"]
 
 MAX_CHUNK_TOKENS: Final = 1500
 CHANGED_CODE_NOTE: Final = " Note: code no longer in the current HTS."
@@ -28,11 +29,6 @@ class ChunkDraft(BaseModel):
     position: int
     text: str
     tokens: int
-
-
-def estimate_tokens(text: str) -> int:
-    """About four characters per token for English text; used for budgets and cost estimates."""
-    return math.ceil(len(text) / 4)
 
 
 def _header(number: str, ruling_date: date, subject: str, section: Section, note: str) -> str:

@@ -76,6 +76,14 @@ def test_schema_is_idempotent(conn: psycopg.Connection) -> None:
     apply_schema(conn)
 
 
+def test_schema_accepts_window_chunks_after_reapplying(conn: psycopg.Connection) -> None:
+    apply_schema(conn)
+    apply_schema(conn)
+    docs = (DOCS[0].model_copy(update={"chunks": (chunk("window", 0, "A desk charger."),)}),)
+    rebuild_collection(conn, info("t_window", 3), docs, vectors(docs, 3), frozenset())
+    assert collection_counts(conn, "t_window") == {"documents": 1, "window": 1}
+
+
 def test_rebuild_writes_documents_and_chunks(conn: psycopg.Connection) -> None:
     rebuild_collection(conn, info("t_write", 3), DOCS, vectors(DOCS, 3), frozenset())
     assert collection_counts(conn, "t_write") == {

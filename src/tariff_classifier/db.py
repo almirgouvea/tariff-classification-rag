@@ -1,8 +1,14 @@
 """Database connectivity and health."""
 
 import math
+from collections.abc import Sequence
 
 import psycopg
+
+
+def vector_literal(values: Sequence[float]) -> str:
+    """pgvector's text form. Nine significant digits round-trip a float32 exactly."""
+    return "[" + ",".join(format(value, ".9g") for value in values) + "]"
 
 
 class DatabaseUnhealthyError(RuntimeError):

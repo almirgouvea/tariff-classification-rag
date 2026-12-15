@@ -4,9 +4,14 @@ A code counts only if it exists in the HTS (CLAUDE.md security rules): the model
 any string, and an invented code must never reach a user as an answer.
 """
 
+from collections.abc import Mapping, Sequence
+from typing import Any
+
+from langchain_core.messages import AIMessage
 from pydantic import BaseModel, ConfigDict, Field
 
 from tariff_classifier.domain.models import AbstainReason, HTSCode
+from tariff_classifier.rag.pricing import Price, cost_usd
 
 _SEPARATORS = str.maketrans("", "", ". -")
 
@@ -21,6 +26,62 @@ class LlmAnswer(BaseModel):
         )
     )
     rationale: str = Field(description="One or two sentences explaining the choice.")
+
+
+class RagAnswer(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    code: str | None = Field(
+        description=(
+            "The 10-digit US HTS code in chapter 85 that classifies the product, "
+            "or null when the product does not belong in chapter 85."
+        )
+    )
+    rationale: str = Field(description="One or two sentences explaining the choice.")
+    cited_rulings: list[str] = Field(
+        description=(
+            "Numbers of the rulings inside <retrieved_context> that support the code, "
+            "for example N345316; empty if none does."
+        )
+    )
+
+
+def read_answer[A: BaseModel](
+    result: Mapping[str, Any], answer_type: type[A], valid_codes: frozenset[str], price: Price
+) -> tuple[HTSCode | AbstainReason, A | None, float | None]:
+    """The accepted code (or why there is none), the parsed answer and the call's cost.
+
+    `result` is what `with_structured_output(..., include_raw=True)` returns. Once the
+    provider has answered the call is billed, so nothing here raises: a refusal, an answer
+    cut at max_tokens (LangChain repairs partial JSON, so it may still parse; it was never
+    finished, so it does not count) or an unreadable one becomes an abstention.
+    """
+    raw = result.get("raw")
+    usage = raw.usage_metadata if isinstance(raw, AIMessage) else None
+    cost = cost_usd(
+        price,
+        usage["input_tokens"] if usage else None,
+        usage["output_tokens"] if usage else None,
+    )
+    parsed = result.get("parsed")
+    stop_reason = raw.response_metadata.get("stop_reason") if isinstance(raw, AIMessage) else None
+    if stop_reason == "refusal":
+        return "refused", None, cost
+    if stop_reason == "max_tokens" or not isinstance(parsed, answer_type):
+        return "unparsable", None, cost
+    code: str | None = getattr(parsed, "code", None)
+    return resolve_code(code, valid_codes), parsed, cost
+
+
+def valid_citations(raw: Sequence[str], retrieved: Sequence[str]) -> tuple[str, ...]:
+    """The cited rulings that were retrieved, normalized, in the model's order, once each."""
+    allowed = set(retrieved)
+    kept: list[str] = []
+    for citation in raw:
+        number = citation.strip().upper().removeprefix("NY ").strip()
+        if number in allowed and number not in kept:
+            kept.append(number)
+    return tuple(kept)
 
 
 def resolve_code(raw: str | None, valid_codes: frozenset[str]) -> HTSCode | AbstainReason:

@@ -1,0 +1,144 @@
+"""Vector search over one collection of the index, as a LangChain retriever.
+
+The question is embedded with the collection's own model (as a query), and the nearest
+chunks by cosine distance come back as Documents carrying their ruling or HTS line.
+
+The search is exact (`ORDER BY embedding <=> query`), with no vector index: pgvector cannot
+index `vector` columns above 2000 dimensions, both models here return 2048, and a few
+thousand chunks per collection are scanned in milliseconds with nothing lost to
+approximation. A larger index would store `halfvec` (indexable up to 4000 dimensions) or
+fewer dimensions.
+
+Questions are user text: they reach SQL only as the embedding, a query parameter. The
+connection is read-only for the session, since searching never needs to write.
+"""
+
+from collections.abc import Callable
+from datetime import datetime
+from typing import Final, Literal
+
+import psycopg
+from langchain_core.callbacks import CallbackManagerForRetrieverRun
+from langchain_core.documents import Document
+from langchain_core.embeddings import Embeddings
+from langchain_core.retrievers import BaseRetriever
+from pydantic import BaseModel, ConfigDict, PrivateAttr
+
+from tariff_classifier.db import vector_literal
+from tariff_classifier.retrieval.errors import RetrievalError
+
+Sources = Literal["all", "rulings"]
+
+UNREACHABLE: Final = (
+    "database unreachable: check DATABASE_URL and that the Supabase project is not paused"
+)
+
+_SEARCH: Final = """
+SELECT c.id, c.text, c.section, d.source, d.ref, d.codes, d.ruling_date, d.codes_current,
+       d.url, c.embedding <=> %s::vector AS distance
+FROM rag.chunks c JOIN rag.documents d ON d.id = c.document_id
+WHERE c.collection = %s AND (%s = 'all' OR d.source = 'ruling')
+ORDER BY distance, c.id
+LIMIT %s
+"""
+
+
+class StoredCollection(BaseModel):
+    model_config = ConfigDict(frozen=True)
+
+    name: str
+    chunking: str
+    embedding_model: str
+    dimensions: int
+    built_at: datetime
+    inputs_sha256: str
+
+
+def connect_readonly(url: str) -> psycopg.Connection:
+    try:
+        conn = psycopg.connect(url, autocommit=True, connect_timeout=10)
+    except psycopg.Error:
+        # libpq's message can echo part of the URL (rule 7).
+        raise RetrievalError(UNREACHABLE) from None
+    conn.execute("SET default_transaction_read_only = on")
+    return conn
+
+
+def read_collection(conn: psycopg.Connection, name: str) -> StoredCollection:
+    row = conn.execute(
+        "SELECT name, chunking, embedding_model, dimensions, built_at, inputs_sha256 "
+        "FROM rag.collections WHERE name = %s",
+        (name,),
+    ).fetchone()
+    if row is None:
+        raise RetrievalError(f"collection {name} not found: build it first")
+    keys = ("name", "chunking", "embedding_model", "dimensions", "built_at", "inputs_sha256")
+    return StoredCollection.model_validate(dict(zip(keys, row, strict=True)))
+
+
+class PgVectorRetriever(BaseRetriever):
+    model_config = ConfigDict(arbitrary_types_allowed=True)
+
+    connect: Callable[[], psycopg.Connection]
+    collection: str
+    embedding_model: str
+    embeddings: Embeddings
+    k: int = 8
+    sources: Sources = "all"
+
+    _info: StoredCollection | None = PrivateAttr(default=None)
+
+    def info(self) -> StoredCollection:
+        """The collection as stored, checked against the model given (read once)."""
+        if self._info is None:
+            with self.connect() as conn:
+                stored = read_collection(conn, self.collection)
+            if stored.embedding_model != self.embedding_model:
+                raise RetrievalError(
+                    f"collection {self.collection} was built with {stored.embedding_model}, "
+                    f"not {self.embedding_model}"
+                )
+            self._info = stored
+        return self._info
+
+    def _get_relevant_documents(
+        self, query: str, *, run_manager: CallbackManagerForRetrieverRun
+    ) -> list[Document]:
+        info = self.info()
+        vector = self.embeddings.embed_query(query)
+        if len(vector) != info.dimensions:
+            raise RetrievalError(
+                f"the query has {len(vector)} dimensions; {self.collection} has {info.dimensions}"
+            )
+        with self.connect() as conn:
+            rows = conn.execute(
+                _SEARCH, (vector_literal(vector), self.collection, self.sources, self.k)
+            ).fetchall()
+        return [
+            Document(
+                page_content=text,
+                metadata={
+                    "chunk_id": int(chunk_id),
+                    "source": source,
+                    "ref": ref,
+                    "section": section,
+                    "codes": list(codes),
+                    "ruling_date": ruling_date.isoformat() if ruling_date else None,
+                    "codes_current": bool(codes_current),
+                    "url": url,
+                    "distance": float(distance),
+                },
+            )
+            for (
+                chunk_id,
+                text,
+                section,
+                source,
+                ref,
+                codes,
+                ruling_date,
+                codes_current,
+                url,
+                distance,
+            ) in rows
+        ]

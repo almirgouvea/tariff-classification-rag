@@ -17,6 +17,7 @@ from tariff_classifier.evalset.publish import EvalCase
 from tariff_classifier.evaluation.stats import mcnemar_p, wilson_interval
 
 LEVELS: tuple[Level, ...] = (4, 6, 8)
+RulingCodes = Mapping[str, tuple[HTSCode, ...]]
 SUPPORT_BANDS = ("0", "1-4", "5+")
 
 
@@ -48,6 +49,18 @@ class Rate(BaseModel):
     high: float | None
 
 
+class CitationMetrics(BaseModel):
+    """Do the cited rulings back the answer? Both at 6 digits.
+
+    supported_6: in-scope cases with the right code and at least one cited ruling that
+    assigns it, over all in-scope cases. precision_6: citations whose ruling assigns the
+    predicted code, over all citations (a citation for a case with no code backs nothing).
+    """
+
+    supported_6: Rate
+    precision_6: Rate
+
+
 class Metrics(BaseModel):
     n_cases: int
     n_predicted: int
@@ -65,6 +78,7 @@ class Metrics(BaseModel):
     latency_mean_s: float | None
     latency_median_s: float | None
     latency_p95_s: float | None
+    citations: CitationMetrics | None = None
 
 
 class PairRow(BaseModel):
@@ -90,14 +104,14 @@ def is_correct(case: EvalCase, prediction: Prediction | None, level: Level) -> b
     return expected.matches(HTSCode.parse(prediction.code), level)
 
 
-def _rate(k: int, n: int) -> Rate:
+def rate_of(k: int, n: int) -> Rate:
     if n == 0:
         return Rate(k=k, n=n, rate=None, low=None, high=None)
     low, high = wilson_interval(k, n)
     return Rate(k=k, n=n, rate=k / n, low=low, high=high)
 
 
-def _band(support: int | None) -> str:
+def support_band(support: int | None) -> str:
     if not support:
         return "0"
     return "1-4" if support < 5 else "5+"
@@ -117,7 +131,37 @@ def _p95(values: Sequence[float]) -> float:
     return ordered[math.ceil(0.95 * len(ordered)) - 1]
 
 
-def score(cases: Sequence[EvalCase], predictions: Mapping[str, Prediction]) -> Metrics:
+def _backs(code: HTSCode, rulings: Sequence[str], codes: RulingCodes) -> bool:
+    return any(code.matches(other, 6) for r in rulings for other in codes.get(r, ()))
+
+
+def score_citations(
+    cases: Sequence[EvalCase], predictions: Mapping[str, Prediction], codes: RulingCodes
+) -> CitationMetrics:
+    in_scope = [c for c in cases if c.kind == "in_scope"]
+    supported = 0
+    for c in in_scope:
+        p = predictions.get(c.id)
+        if p is not None and c.expected_code is not None and is_correct(c, p, 6):
+            supported += _backs(HTSCode.parse(c.expected_code), p.cited_rulings, codes)
+    cited = backed = 0
+    for c in cases:
+        p = predictions.get(c.id)
+        if p is None:
+            continue
+        for ruling in p.cited_rulings:
+            cited += 1
+            backed += p.code is not None and _backs(HTSCode.parse(p.code), (ruling,), codes)
+    return CitationMetrics(
+        supported_6=rate_of(supported, len(in_scope)), precision_6=rate_of(backed, cited)
+    )
+
+
+def score(
+    cases: Sequence[EvalCase],
+    predictions: Mapping[str, Prediction],
+    ruling_codes: RulingCodes | None = None,
+) -> Metrics:
     in_scope = [c for c in cases if c.kind == "in_scope"]
     out_of_scope = [c for c in cases if c.kind == "out_of_scope"]
     present = [predictions[c.id] for c in cases if c.id in predictions]
@@ -128,7 +172,8 @@ def score(cases: Sequence[EvalCase], predictions: Mapping[str, Prediction]) -> M
         return sum(is_correct(c, predictions.get(c.id), level) for c in group)
 
     by_support = {
-        band: [c for c in in_scope if _band(c.index_support) == band] for band in SUPPORT_BANDS
+        band: [c for c in in_scope if support_band(c.index_support) == band]
+        for band in SUPPORT_BANDS
     }
     costs = [p.cost_usd for p in present]
     known_costs = [c for c in costs if c is not None]
@@ -140,22 +185,25 @@ def score(cases: Sequence[EvalCase], predictions: Mapping[str, Prediction]) -> M
         n_predicted=len(present),
         errors=errors,
         complete=errors == 0 and len(present) == len(cases),
-        accuracy={str(lv): _rate(correct(in_scope, lv), len(in_scope)) for lv in LEVELS},
+        accuracy={str(lv): rate_of(correct(in_scope, lv), len(in_scope)) for lv in LEVELS},
         accuracy_when_answered={
-            str(lv): _rate(correct(answered, lv), len(answered)) for lv in LEVELS
+            str(lv): rate_of(correct(answered, lv), len(answered)) for lv in LEVELS
         },
-        abstention=_rate(len(abstained), len(in_scope)),
-        out_of_scope_abstention=_rate(correct(out_of_scope, 6), len(out_of_scope)),
+        abstention=rate_of(len(abstained), len(in_scope)),
+        out_of_scope_abstention=rate_of(correct(out_of_scope, 6), len(out_of_scope)),
         abstain_reasons_in_scope=_reasons(in_scope, predictions),
         abstain_reasons_out_of_scope=_reasons(out_of_scope, predictions),
         accuracy_6_by_support={
-            band: _rate(correct(group, 6), len(group)) for band, group in by_support.items()
+            band: rate_of(correct(group, 6), len(group)) for band, group in by_support.items()
         },
         cost_total_usd=cost_total,
         cost_mean_usd=cost_total / len(present) if cost_total is not None else None,
         latency_mean_s=statistics.fmean(latencies) if latencies else None,
         latency_median_s=statistics.median(latencies) if latencies else None,
         latency_p95_s=_p95(latencies) if latencies else None,
+        citations=(
+            score_citations(cases, predictions, ruling_codes) if ruling_codes is not None else None
+        ),
     )
 
 
