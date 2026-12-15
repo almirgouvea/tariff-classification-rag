@@ -1,0 +1,62 @@
+-- Search index schema. Every statement is idempotent: apply_schema runs it before each build.
+CREATE EXTENSION IF NOT EXISTS vector;
+
+CREATE SCHEMA IF NOT EXISTS rag;
+
+-- One row per collection: a chunking strategy combined with an embedding model.
+CREATE TABLE IF NOT EXISTS rag.collections (
+    name text PRIMARY KEY,
+    chunking text NOT NULL,
+    embedding_model text NOT NULL,
+    dimensions int NOT NULL,
+    built_at timestamptz NOT NULL,
+    inputs_sha256 text NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS rag.documents (
+    id bigserial PRIMARY KEY,
+    collection text NOT NULL REFERENCES rag.collections (name) ON DELETE CASCADE,
+    source text NOT NULL CHECK (source IN ('ruling', 'hts')),
+    ref text NOT NULL,
+    ruling_date date,
+    codes text[] NOT NULL,
+    codes_current boolean NOT NULL,
+    title text NOT NULL,
+    url text,
+    UNIQUE (collection, source, ref)
+);
+
+-- No vector index: a few thousand rows are searched exactly, which is both fast and exact.
+-- The column has no fixed size so collections with different models can share the table.
+CREATE TABLE IF NOT EXISTS rag.chunks (
+    id bigserial PRIMARY KEY,
+    document_id bigint NOT NULL REFERENCES rag.documents (id) ON DELETE CASCADE,
+    collection text NOT NULL,
+    section text NOT NULL CHECK (section IN ('description', 'analysis', 'holding', 'hts_line')),
+    position int NOT NULL,
+    text text NOT NULL,
+    tokens int NOT NULL,
+    embedding vector NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS chunks_collection_idx ON rag.chunks (collection);
+
+-- Supabase exposes the anon and authenticated roles through its Data API. Nothing in rag is
+-- meant for them, so take away whatever they were granted, now and for future tables.
+DO $$
+DECLARE
+    r text;
+BEGIN
+    FOREACH r IN ARRAY ARRAY['anon', 'authenticated'] LOOP
+        IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = r) THEN
+            EXECUTE format('REVOKE ALL ON SCHEMA rag FROM %I', r);
+            EXECUTE format('REVOKE ALL ON ALL TABLES IN SCHEMA rag FROM %I', r);
+            EXECUTE format('REVOKE ALL ON ALL SEQUENCES IN SCHEMA rag FROM %I', r);
+            EXECUTE format('ALTER DEFAULT PRIVILEGES IN SCHEMA rag REVOKE ALL ON TABLES FROM %I', r);
+            EXECUTE format(
+                'ALTER DEFAULT PRIVILEGES IN SCHEMA rag REVOKE ALL ON SEQUENCES FROM %I', r
+            );
+        END IF;
+    END LOOP;
+END
+$$;

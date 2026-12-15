@@ -20,6 +20,8 @@ class Settings(BaseSettings):
     database_url: str = Field(repr=False)
     anthropic_api_key: SecretStr | None = None
     openai_api_key: SecretStr | None = None
+    # Embeddings for the search index (stage 5): build.nvidia.com, keys start with "nvapi-".
+    nvidia_api_key: SecretStr | None = None
     # Langfuse tracing is optional: it is on only when both keys are set.
     langfuse_public_key: str | None = None
     langfuse_secret_key: SecretStr | None = None

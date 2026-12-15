@@ -47,7 +47,7 @@ uv run mypy                      # strict type check (src and tests)
 uv run pytest                    # unit tests only (integration deselected by default)
 uv run pytest tests/unit/rag/test_llm_only.py::test_valid_code_is_returned_with_its_cost  # one test (or -k PATTERN)
 docker compose up -d --wait      # Postgres 17 + pgvector
-uv run pytest -m integration     # integration tests; skip locally without a DB, fail in CI
+uv run pytest -m integration     # integration tests on TEST_DATABASE_URL (never DATABASE_URL); skip locally without it, fail in CI
 uv run python -m tariff_classifier.sources fetch-hts        # HTS ch. 85 + basic editions (network)
 uv run python -m tariff_classifier.sources collect-rulings  # seeds in data/raw/cross_search + citations (network)
 uv run python -m tariff_classifier.sources coverage         # rebuild data/manifest from disk only
@@ -56,6 +56,8 @@ uv run python -m tariff_classifier.evaluation run --classifier NAME [--set test]
 uv run python -m tariff_classifier.evaluation run --classifier llm-only   # paid: Claude Haiku 5.5, needs ANTHROPIC_API_KEY; Langfuse optional
 uv run python -m tariff_classifier.evaluation report RUN_ID      # recompute a run's metrics from its files
 uv run python -m tariff_classifier.evaluation compare RUN_A RUN_B  # paired comparison (McNemar) on the same set
+uv run python -m tariff_classifier.ingestion build --dry-run   # counts + review report in data/raw/ingestion; no DB, no key
+uv run python -m tariff_classifier.ingestion build             # embed (NVIDIA_API_KEY) and rebuild the collection in DATABASE_URL (Supabase)
 ```
 
 ## Architecture
@@ -65,7 +67,7 @@ Package `src/tariff_classifier/`:
 | Module | Responsibility | Must not |
 | :---- | :---- | :---- |
 | `domain/` | Domain types (`HTSCode`, rulings, results) and own `Protocol` interfaces | Import database, HTTP, LangChain or LLM code |
-| `ingestion/` | Parse, chunk, embed, store; enforce the test-set exclusion | Answer questions |
+| `ingestion/` | Select kept rulings from the manifest, split them by section, redact requesters (reuses `evalset.redact`) and refuse leftover personal data, add HTS ch. 85 lines, embed (NVIDIA), rebuild one collection (`rag` schema) in one transaction that checks the exclusions; writes `data/manifest/index_<collection>.json` | Answer questions |
 | `retrieval/` | Search as LangChain `BaseRetriever` (vector → hybrid → rerank) | Generate answers |
 | `rag/` | `classify_product` use case: retrieve, prompt, validate (Pydantic), cite. Holds the LLM-only classifier (stage 4), the answer schema and HTS check, prices and cost, and optional Langfuse tracing | Depend on a concrete database; import `evaluation/` or `sources/` |
 | `agent/` | Tool-using agent (stage 9) | — |
