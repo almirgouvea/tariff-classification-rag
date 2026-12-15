@@ -1,4 +1,5 @@
-"""Command line: run a classifier over a set, report a run, compare two runs."""
+"""Command line: run a classifier over a set, report a run, compare two runs, and measure
+the search alone on dev (retrieval, retrieval-rank)."""
 
 import argparse
 import json
@@ -16,6 +17,18 @@ from tariff_classifier.evaluation.registry import (
     Classifier,
     Factory,
     FactoryContext,
+    OpenRetriever,
+    open_retriever,
+)
+from tariff_classifier.evaluation.retrieval import (
+    EVAL_K,
+    HIT_KS,
+    SELECTION_K,
+    RetrievalResult,
+    rank_case,
+    rank_results,
+    score_retrieval,
+    select_finalists,
 )
 from tariff_classifier.evaluation.runner import (
     RunError,
@@ -245,6 +258,85 @@ def _compare(args: argparse.Namespace, evals_dir: Path) -> int:
     return 0
 
 
+def _retrieval_line(result: RetrievalResult) -> str:
+    m = result.metrics
+    hits = "  ".join(f"hit@{k} {_pct(m.hit_6[str(k)])}" for k in HIT_KS)
+    mrr = "n/a" if m.mrr_6 is None else f"{m.mrr_6:.3f}"
+    return f"{hits}  MRR@{EVAL_K} {mrr}"
+
+
+def _retrieval_table(result: RetrievalResult) -> str:
+    m = result.metrics
+    lines = [
+        f"collection {result.collection}, sources {result.sources}, {m.n} in-scope dev cases",
+        f"6-digit: {_retrieval_line(result)}",
+        f"4-digit: hit@5 {_pct(m.hit_5_heading)}",
+        f"first hit within {SELECTION_K} from: "
+        + ", ".join(f"{source} {n}" for source, n in m.hit_8_by_source.items()),
+    ]
+    for band, rate in m.hit_8_by_support.items():
+        lines.append(f"hit@{SELECTION_K} 6-digit, support {band:<4} {_pct(rate)}")
+    return "\n".join(lines)
+
+
+def _retrieval(
+    args: argparse.Namespace,
+    evals_dir: Path,
+    open_search: OpenRetriever,
+    git: Callable[[], tuple[str, bool]],
+) -> int:
+    dev = evals_dir / "dev.jsonl"
+    if not dev.is_file():
+        print(f"{dev} is missing: build the evaluation sets first", file=sys.stderr)
+        return 2
+    cases = [c for c in load_cases(dev) if c.expected_code is not None]
+    retriever, stored, _ = open_search(args.collection, args.sources, args.k)
+    ranks = []
+    for case in cases:
+        try:
+            documents = retriever.invoke(case.description)
+        except Exception as error:  # provider and database messages can hold secrets (rule 7)
+            raise _Refused(f"search failed on {case.id} ({type(error).__name__})") from None
+        ranks.append(rank_case(case, documents))
+    result = RetrievalResult(
+        collection=args.collection,
+        sources=args.sources,
+        k=args.k,
+        embedding_model=stored.embedding_model,
+        inputs_sha256=stored.inputs_sha256,
+        built_at=stored.built_at,
+        set_sha256=file_sha256(dev),
+        commit=git()[0],
+        metrics=score_retrieval(ranks),
+        cases=ranks,
+    )
+    folder = evals_dir / "retrieval"
+    folder.mkdir(exist_ok=True)
+    _write_json(folder / f"{args.collection}__{args.sources}.json", result)
+    print(_retrieval_table(result))
+    return 0
+
+
+def _retrieval_rank(evals_dir: Path) -> int:
+    dev_sha = file_sha256(evals_dir / "dev.jsonl")
+    results = []
+    for path in sorted((evals_dir / "retrieval").glob("*.json")):
+        result = RetrievalResult.model_validate_json(path.read_text(encoding="utf-8"))
+        if result.set_sha256 != dev_sha:
+            raise _Refused(f"{path.name} was measured on another dev set: run it again")
+        if result.k < SELECTION_K:
+            raise _Refused(f"{path.name} kept only {result.k} chunks; the rule needs {SELECTION_K}")
+        results.append(result)
+    if not results:
+        raise _Refused(f"no results in {evals_dir / 'retrieval'}: run the retrieval command first")
+    finalists = select_finalists(results)
+    for position, result in enumerate(rank_results(results), start=1):
+        mark = "*" if result in finalists else " "
+        print(f"{mark}{position} {result.collection} ({result.sources})  {_retrieval_line(result)}")
+    print("finalists: " + ", ".join(f"{r.collection} ({r.sources})" for r in finalists))
+    return 0
+
+
 def main(
     argv: Sequence[str] | None = None,
     *,
@@ -253,6 +345,7 @@ def main(
     classifiers: Mapping[str, Factory] = CLASSIFIERS,
     git: Callable[[], tuple[str, bool]] = lambda: git_state(Path(".")),
     now: Callable[[], datetime] = lambda: datetime.now(UTC),
+    open_retriever: OpenRetriever = open_retriever,
 ) -> int:
     parser = argparse.ArgumentParser(prog="python -m tariff_classifier.evaluation")
     commands = parser.add_subparsers(dest="command", required=True)
@@ -265,12 +358,21 @@ def main(
     pair = commands.add_parser("compare", help="compare two runs case by case")
     pair.add_argument("run_a")
     pair.add_argument("run_b")
+    search = commands.add_parser("retrieval", help="measure the search alone on the dev set")
+    search.add_argument("--collection", required=True)
+    search.add_argument("--sources", choices=["all", "rulings"], default="all")
+    search.add_argument("--k", type=int, default=EVAL_K)
+    commands.add_parser("retrieval-rank", help="rank the measured searches and name finalists")
     args = parser.parse_args(argv)
     try:
         if args.command == "run":
             return _run(args, data_dir, evals_dir, classifiers, git, now)
         if args.command == "report":
             return _report(args, evals_dir)
+        if args.command == "retrieval":
+            return _retrieval(args, evals_dir, open_retriever, git)
+        if args.command == "retrieval-rank":
+            return _retrieval_rank(evals_dir)
         return _compare(args, evals_dir)
     except (_Refused, RunError) as error:
         print(str(error), file=sys.stderr)

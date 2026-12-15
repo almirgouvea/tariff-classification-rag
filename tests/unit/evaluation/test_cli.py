@@ -1,17 +1,33 @@
 import json
 from collections.abc import Mapping
 from datetime import UTC, datetime
+from functools import partial
 from pathlib import Path
 from typing import Any
 
+import psycopg
 import pytest
+from langchain_core.callbacks import CallbackManagerForRetrieverRun
+from langchain_core.documents import Document
+from langchain_core.retrievers import BaseRetriever
+from pydantic import Field
 
+from tariff_classifier.config import Settings
 from tariff_classifier.domain.models import Classification, HTSCode
 from tariff_classifier.evaluation.cli import main
-from tariff_classifier.evaluation.registry import CLASSIFIERS, Classifier, Factory, FactoryContext
+from tariff_classifier.evaluation.registry import (
+    CLASSIFIERS,
+    Classifier,
+    Factory,
+    FactoryContext,
+    open_retriever,
+)
 from tariff_classifier.evaluation.runner import RunError, file_sha256
+from tariff_classifier.ingestion.embedding import EMBEDDINGS
+from tariff_classifier.retrieval.vector import StoredCollection
 
 from .cases import case
+from .test_retrieval import res
 
 DEV = [case("N1", "8504.40.9580", 0), case("N2", "8518.30.2000", 3), case("N9", None)]
 TEST = [case("N3", "8544.42.9090", 7, set="test"), case("N8", None, set="test")]
@@ -346,3 +362,112 @@ def test_failing_factory_leaves_no_run_directory(
 def test_missing_index_exclusions_exits_2(evals: Path) -> None:
     (evals / "index_exclusions.csv").unlink()
     assert run(evals, "run", "--classifier", "perfect") == 2
+
+
+class FixedRetriever(BaseRetriever):
+    """Returns the documents set for each case id (found in the description)."""
+
+    by_id: dict[str, list[Document]]
+    asked: list[str] = Field(default_factory=list)
+
+    def _get_relevant_documents(
+        self, query: str, *, run_manager: CallbackManagerForRetrieverRun
+    ) -> list[Document]:
+        case_id = query.split()[2]
+        self.asked.append(case_id)
+        return self.by_id.get(case_id, [])
+
+
+STORED = StoredCollection(
+    name="windows__fake",
+    chunking="windows",
+    embedding_model="fake/model",
+    dimensions=8,
+    built_at=datetime(2026, 12, 15, tzinfo=UTC),
+    inputs_sha256="f" * 64,
+)
+
+
+def _hit(code: str) -> Document:
+    return Document(page_content="t", metadata={"source": "ruling", "ref": "N7", "codes": [code]})
+
+
+def retrieval_run(evals: Path, retriever: BaseRetriever, *argv: str) -> int:
+    def open_fake(collection: str, sources: str, k: int) -> Any:
+        assert collection == "windows__fake"
+        return retriever, STORED, EMBEDDINGS["voyage-4-large"]
+
+    return main(
+        ["retrieval", "--collection", "windows__fake", *argv],
+        data_dir=evals.parent / "data",
+        evals_dir=evals,
+        git=lambda: ("abc123", False),
+        now=lambda: NOW,
+        open_retriever=open_fake,
+    )
+
+
+def test_retrieval_command_writes_the_result_file(
+    evals: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    retriever = FixedRetriever(by_id={"N1": [_hit("8504.10.0000"), _hit("8504.40.9580")]})
+    assert retrieval_run(evals, retriever, "--sources", "rulings") == 0
+    assert sorted(retriever.asked) == ["N1", "N2"]  # out-of-scope N9 is never searched
+    result = _json(evals / "retrieval" / "windows__fake__rulings.json")
+    assert result["sources"] == "rulings" and result["k"] == 10
+    assert result["inputs_sha256"] == "f" * 64 and result["commit"] == "abc123"
+    assert result["set_sha256"] == file_sha256(evals / "dev.jsonl")
+    assert result["metrics"]["hit_6"]["8"]["k"] == 1
+    assert {c["id"]: c["rank_6"] for c in result["cases"]} == {"N1": 2, "N2": None}
+    assert "hit@8" in capsys.readouterr().out
+
+
+def write_result(
+    evals: Path, name: str, hit8: int, set_sha: str | None = None, k: int = 10
+) -> None:
+    folder = evals / "retrieval"
+    folder.mkdir(exist_ok=True)
+    result = res(name, hit8).model_copy(
+        update={"set_sha256": set_sha or file_sha256(evals / "dev.jsonl"), "k": k}
+    )
+    (folder / f"{name}__all.json").write_text(result.model_dump_json(), encoding="utf-8")
+
+
+def test_retrieval_rank_marks_finalists(evals: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    write_result(evals, "a", 40)
+    write_result(evals, "b", 39)
+    write_result(evals, "c", 30)
+    assert run(evals, "retrieval-rank") == 0
+    out = capsys.readouterr().out
+    assert "finalists: a (all), b (all)" in out
+    assert out.index(" a ") < out.index(" b ") < out.index(" c ")
+
+
+def test_retrieval_rank_refuses_results_from_another_dev_set(
+    evals: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    write_result(evals, "a", 40, set_sha="old")
+    assert run(evals, "retrieval-rank") == 1
+    assert "a__all.json" in capsys.readouterr().err
+
+
+def test_retrieval_unreachable_database_leaks_nothing(
+    evals: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    secret = "sentinel-secret-5b9e"
+
+    def refuse(*_: Any, **__: Any) -> Any:
+        raise psycopg.OperationalError(f"password={secret}")
+
+    monkeypatch.setattr(psycopg, "connect", refuse)
+    settings = Settings(_env_file=None, database_url=f"postgresql://u:{secret}@h/db")
+    code = main(
+        ["retrieval", "--collection", "windows__fake"],
+        data_dir=evals.parent / "data",
+        evals_dir=evals,
+        open_retriever=partial(open_retriever, load_settings=lambda: settings),
+    )
+    captured = capsys.readouterr()
+    assert code == 1
+    assert "database unreachable" in captured.err
+    assert secret not in captured.out + captured.err

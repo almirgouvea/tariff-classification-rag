@@ -12,6 +12,8 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Literal
 
+import psycopg
+from langchain_core.retrievers import BaseRetriever
 from pydantic import SecretStr, ValidationError
 
 from tariff_classifier.config import Settings
@@ -19,6 +21,8 @@ from tariff_classifier.domain.models import Classification
 from tariff_classifier.evalset.pool import read_manifest
 from tariff_classifier.evaluation.baselines import always_abstain, most_common_code
 from tariff_classifier.evaluation.runner import Classify, RunError, file_sha256
+from tariff_classifier.ingestion.embedding import EmbeddingSpec, build_embeddings, spec_for_model_id
+from tariff_classifier.ingestion.errors import IngestError
 from tariff_classifier.rag.llm_only import (
     EFFORT,
     MAX_TOKENS,
@@ -31,6 +35,14 @@ from tariff_classifier.rag.llm_only import (
 from tariff_classifier.rag.pricing import PRICES
 from tariff_classifier.rag.prompt import prompt_sha256
 from tariff_classifier.rag.tracing import langfuse_tracing
+from tariff_classifier.retrieval.errors import RetrievalError
+from tariff_classifier.retrieval.vector import (
+    PgVectorRetriever,
+    Sources,
+    StoredCollection,
+    connect_readonly,
+    read_collection,
+)
 from tariff_classifier.sources.hts import load_hts_codes
 
 
@@ -101,6 +113,40 @@ def _load_settings(load: Callable[[], Settings]) -> Settings:
             f"configuration is missing or invalid ({fields}): copy .env.example to .env "
             "and fill it in"
         ) from None
+
+
+# A retriever over one collection, the collection as stored, and its embedding model.
+OpenRetriever = Callable[[str, Sources, int], tuple[BaseRetriever, StoredCollection, EmbeddingSpec]]
+
+
+def open_retriever(
+    collection: str,
+    sources: Sources,
+    k: int,
+    load_settings: Callable[[], Settings] = Settings,
+) -> tuple[PgVectorRetriever, StoredCollection, EmbeddingSpec]:
+    """A read-only retriever over `collection`, using the embedding model it was built with."""
+    settings = _load_settings(load_settings)
+    url = settings.database_url
+    try:
+        with connect_readonly(url) as conn:
+            stored = read_collection(conn, collection)
+        spec = spec_for_model_id(stored.embedding_model)
+        embeddings = build_embeddings(spec, settings)
+    except (RetrievalError, IngestError) as error:
+        raise RunError(str(error)) from None
+    except psycopg.Error as error:
+        # Server messages can echo connection details: the class name only (rule 7).
+        raise RunError(f"database error ({type(error).__name__})") from None
+    retriever = PgVectorRetriever(
+        connect=lambda: connect_readonly(url),
+        collection=collection,
+        embedding_model=stored.embedding_model,
+        embeddings=embeddings,
+        k=k,
+        sources=sources,
+    )
+    return retriever, stored, spec
 
 
 def make_llm_only(
