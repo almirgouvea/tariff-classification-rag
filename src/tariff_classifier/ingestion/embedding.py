@@ -64,6 +64,8 @@ EMBEDDINGS: Final[dict[str, EmbeddingSpec]] = {
         provider="voyage",
         dimensions=2048,
         price_per_mtok=0.12,  # list price; the first 200M tokens per account are free
+        # Measured 2026-12-15: three 64-chunk batches (~20K tokens each) back to back, no 429.
+        # Without a payment method on the account the limit is 3 RPM / 10K TPM: too slow.
         batch_size=64,
         pause_s=1.0,
         checked_on="2026-12-15",
