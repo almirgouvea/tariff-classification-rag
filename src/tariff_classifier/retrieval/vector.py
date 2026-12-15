@@ -24,7 +24,7 @@ from langchain_core.embeddings import Embeddings
 from langchain_core.retrievers import BaseRetriever
 from pydantic import BaseModel, ConfigDict, PrivateAttr
 
-from tariff_classifier.ingestion.store import vector_literal
+from tariff_classifier.db import vector_literal
 from tariff_classifier.retrieval.errors import RetrievalError
 
 Sources = Literal["all", "rulings"]

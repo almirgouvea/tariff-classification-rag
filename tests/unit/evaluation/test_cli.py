@@ -529,3 +529,20 @@ def test_resume_refuses_a_rebuilt_collection(
     run_id = "20261209-120000-rag-vector-dev"
     assert run(evals, *argv, "--resume", run_id, classifiers=rebuilt) == 1
     assert "changed config" in capsys.readouterr().err
+
+
+class Failing(BaseRetriever):
+    def _get_relevant_documents(
+        self, query: str, *, run_manager: CallbackManagerForRetrieverRun
+    ) -> list[Document]:
+        raise RuntimeError("search rejected key al-LEAK-9 for postgresql://u:pw-LEAK@h/db")
+
+
+def test_failed_search_refuses_without_secrets(
+    evals: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    assert retrieval_run(evals, Failing()) == 1
+    err = capsys.readouterr().err
+    assert "search failed on N1 (RuntimeError)" in err
+    assert "LEAK" not in err
+    assert not (evals / "retrieval").exists()

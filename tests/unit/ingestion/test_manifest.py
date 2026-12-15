@@ -10,5 +10,6 @@ def test_index_hash_covers_every_file_that_shapes_chunk_text() -> None:
         ("tariff_classifier.ingestion", "personal.py"),
         ("tariff_classifier.ingestion", "corpus.py"),
         ("tariff_classifier.evalset", "redact.py"),
+        ("tariff_classifier", "tokens.py"),
     }
     assert len(chunking_code_sha256()) == 64

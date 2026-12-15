@@ -263,3 +263,18 @@ def test_unreachable_database_is_a_run_error_without_secrets(
     with pytest.raises(RunError) as excinfo:
         factory(_context(data_dir))
     assert "LEAK" not in "".join(traceback.format_exception(excinfo.value))
+
+
+def test_database_error_after_connecting_is_a_run_error_without_secrets(
+    data_dir: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def denied(conn: object, name: str) -> StoredCollection:
+        raise psycopg.errors.InsufficientPrivilege(f"permission denied for {DB_URL}")
+
+    monkeypatch.setattr(registry, "connect_readonly", lambda url: _fake_conn())
+    monkeypatch.setattr(registry, "read_collection", denied)
+    opener = partial(open_retriever, load_settings=_settings)
+    with pytest.raises(RunError) as excinfo:
+        make_rag_vector(_settings, _model(), opener)(_context(data_dir))
+    assert str(excinfo.value) == "database error (InsufficientPrivilege)"
+    assert "LEAK" not in "".join(traceback.format_exception(excinfo.value))

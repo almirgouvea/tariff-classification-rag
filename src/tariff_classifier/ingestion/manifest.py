@@ -18,6 +18,7 @@ CHUNKING_CODE = (
     ("tariff_classifier.ingestion", "personal.py"),
     ("tariff_classifier.ingestion", "corpus.py"),
     ("tariff_classifier.evalset", "redact.py"),
+    ("tariff_classifier", "tokens.py"),
 )
 
 

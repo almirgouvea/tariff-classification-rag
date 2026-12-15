@@ -12,6 +12,7 @@ from importlib.resources import files
 import psycopg
 from pydantic import BaseModel, ConfigDict
 
+from tariff_classifier.db import vector_literal as vector_literal
 from tariff_classifier.ingestion.corpus import DocumentDraft
 from tariff_classifier.ingestion.errors import IngestError
 
@@ -25,11 +26,6 @@ class CollectionInfo(BaseModel):
     dimensions: int
     built_at: datetime
     inputs_sha256: str
-
-
-def vector_literal(values: Sequence[float]) -> str:
-    """pgvector's text form. Nine significant digits round-trip a float32 exactly."""
-    return "[" + ",".join(format(value, ".9g") for value in values) + "]"
 
 
 def schema_sql() -> str:

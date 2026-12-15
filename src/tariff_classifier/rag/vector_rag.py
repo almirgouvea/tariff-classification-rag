@@ -15,11 +15,11 @@ from langchain_core.retrievers import BaseRetriever
 from langchain_core.runnables import RunnableConfig
 
 from tariff_classifier.domain.models import Classification, HTSCode
-from tariff_classifier.ingestion.chunking import estimate_tokens
 from tariff_classifier.rag.answer import RagAnswer, read_answer, valid_citations
 from tariff_classifier.rag.llm_only import StructuredModel
 from tariff_classifier.rag.pricing import Price
 from tariff_classifier.rag.prompt import build_rag_messages
+from tariff_classifier.tokens import estimate_tokens
 
 
 class VectorRagClassifier:
