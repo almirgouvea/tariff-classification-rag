@@ -167,6 +167,9 @@ DUTY_NOTICES = "\r\r".join(
         "At the time of entry, you must report the subheading listed above.",
         "On July 30, 2025, Presidential proclamation 10962 imposed additional tariffs on "
         "certain copper products.",
+        "Effective April 5, 2025, Executive Orders implemented \u201cReciprocal Tariffs.\u201d "
+        "The Solar 201 safeguard establishes a tariff-rate quota and additional duties on "
+        "imports of photovoltaic cells.",
         "At",
         "the time of entry,",
         "of duty.",
@@ -207,3 +210,27 @@ def test_line_ending_a_sentence_is_not_joined_to_the_next() -> None:
     description = "The lamp is white.\r\rit is sold in pairs by the importer."
     sections = split_ruling(letter(sep="\r\r", description=description))
     assert sections.description == ("The lamp is white.", "it is sold in pairs by the importer.")
+
+
+SECOND_HOLDING = (
+    "The applicable subheading for the gear will be 8483.40.5010, HTSUS, which provides for "
+    "gearing."
+)
+
+
+def test_holding_glued_after_a_closing_quote_is_kept() -> None:
+    reasoning = (
+        "The applicable subheading for the shaft will be 8483.10.5000, HTSUS, which provides "
+        "for \u201ctransmission shafts.\u201d The general rate of duty will be Free.\u201d"
+        + SECOND_HOLDING
+    )
+    sections = split_ruling(letter(sep="\r\r", analysis=None).replace(DEFAULT_REASONING, reasoning))
+    assert SECOND_HOLDING in sections.holding[-1]
+    assert not any("rate of duty" in h for h in sections.holding)
+
+
+def test_holding_glued_without_a_period_is_kept() -> None:
+    reasoning = "The general rate of duty will be 2.7 percent ad valorem " + SECOND_HOLDING
+    sections = split_ruling(letter(sep="\r\r").replace(DEFAULT_REASONING, reasoning))
+    assert sections.recognized
+    assert sections.holding == (SECOND_HOLDING,)

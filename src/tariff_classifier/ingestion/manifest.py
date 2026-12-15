@@ -8,8 +8,16 @@ from pathlib import Path
 
 from pydantic import BaseModel, ConfigDict
 
-# The code that decides what the chunks say. A change to any of them changes the index.
-CHUNKING_CODE = ("rulings.py", "chunking.py", "hts_lines.py", "personal.py")
+# The code that decides what the chunks say: splitting, chunking, HTS lines, the personal-data
+# detectors, selection and redaction. A change to any of them changes the index.
+CHUNKING_CODE = (
+    ("tariff_classifier.ingestion", "rulings.py"),
+    ("tariff_classifier.ingestion", "chunking.py"),
+    ("tariff_classifier.ingestion", "hts_lines.py"),
+    ("tariff_classifier.ingestion", "personal.py"),
+    ("tariff_classifier.ingestion", "corpus.py"),
+    ("tariff_classifier.evalset", "redact.py"),
+)
 
 
 class IndexManifest(BaseModel):
@@ -36,10 +44,9 @@ class IndexManifest(BaseModel):
 
 
 def chunking_code_sha256() -> str:
-    package = files("tariff_classifier.ingestion")
     digest = hashlib.sha256()
-    for name in CHUNKING_CODE:
-        digest.update(package.joinpath(name).read_bytes())
+    for package, name in CHUNKING_CODE:
+        digest.update(files(package).joinpath(name).read_bytes())
     return digest.hexdigest()
 
 
