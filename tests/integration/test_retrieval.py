@@ -1,0 +1,155 @@
+from collections.abc import Iterator
+from datetime import UTC, date, datetime
+
+import psycopg
+import pytest
+
+from tariff_classifier.ingestion.chunking import ChunkDraft
+from tariff_classifier.ingestion.corpus import DocumentDraft
+from tariff_classifier.ingestion.store import CollectionInfo, apply_schema, rebuild_collection
+from tariff_classifier.retrieval.errors import RetrievalError
+from tariff_classifier.retrieval.vector import PgVectorRetriever, Sources, connect_readonly
+from tests.unit.ingestion.fakes import HashEmbedding
+
+pytestmark = pytest.mark.integration
+
+DIMS = 8
+EMBED = HashEmbedding(DIMS)
+
+
+def chunk(section: str, position: int, text: str) -> ChunkDraft:
+    return ChunkDraft.model_validate(
+        {"section": section, "position": position, "text": text, "tokens": len(text) // 4 + 1}
+    )
+
+
+def ruling(ref: str, code: str, *texts: str) -> DocumentDraft:
+    return DocumentDraft(
+        source="ruling",
+        ref=ref,
+        ruling_date=date(2025, 5, 2),
+        codes=(code,),
+        codes_current=True,
+        title=f"Ruling {ref}",
+        url=f"https://rulings.cbp.gov/ruling/{ref}",
+        chunks=tuple(chunk("description", i, text) for i, text in enumerate(texts)),
+    )
+
+
+def hts(code: str, text: str) -> DocumentDraft:
+    return DocumentDraft(
+        source="hts",
+        ref=code,
+        ruling_date=None,
+        codes=(code,),
+        codes_current=True,
+        title=text,
+        url=None,
+        chunks=(chunk("hts_line", 0, text),),
+    )
+
+
+DOCS = (
+    ruling("N300001", "8504.40.9580", "alpha charger", "beta cable"),
+    ruling("N300002", "8539.50.0000", "gamma lamp"),
+    hts("8504.40.9580", "delta converter"),
+)
+OTHER = (ruling("N399999", "8504.40.9580", "alpha charger"),)
+
+
+def write(conn: psycopg.Connection, name: str, docs: tuple[DocumentDraft, ...]) -> None:
+    texts = [c.text for d in docs for c in d.chunks]
+    info = CollectionInfo(
+        name=name,
+        chunking="sections",
+        embedding_model="fake/model",
+        dimensions=DIMS,
+        built_at=datetime(2026, 12, 15, tzinfo=UTC),
+        inputs_sha256="0" * 64,
+    )
+    rebuild_collection(conn, info, docs, EMBED.embed_documents(texts), frozenset())
+
+
+@pytest.fixture(scope="module")
+def url(database_url: str) -> Iterator[str]:
+    with psycopg.connect(database_url, autocommit=True) as conn:
+        apply_schema(conn)
+        write(conn, "t_retrieval", DOCS)
+        write(conn, "t_retrieval_other", OTHER)
+    yield database_url
+
+
+def retriever(
+    url: str,
+    *,
+    collection: str = "t_retrieval",
+    model: str = "fake/model",
+    dims: int = DIMS,
+    k: int = 3,
+    sources: Sources = "all",
+) -> PgVectorRetriever:
+    return PgVectorRetriever(
+        connect=lambda: connect_readonly(url),
+        collection=collection,
+        embedding_model=model,
+        embeddings=HashEmbedding(dims),
+        k=k,
+        sources=sources,
+    )
+
+
+def test_nearest_chunk_comes_first_with_metadata(url: str) -> None:
+    first = retriever(url).invoke("gamma lamp")[0]
+    assert first.page_content == "gamma lamp"
+    meta = first.metadata
+    assert meta["ref"] == "N300002" and meta["source"] == "ruling"
+    assert meta["section"] == "description" and meta["codes"] == ["8539.50.0000"]
+    assert meta["ruling_date"] == "2025-05-02" and meta["codes_current"] is True
+    assert meta["url"] == "https://rulings.cbp.gov/ruling/N300002"
+    assert meta["distance"] == pytest.approx(0.0, abs=1e-6)
+    assert isinstance(meta["chunk_id"], int)
+
+
+def test_k_limits_results(url: str) -> None:
+    assert len(retriever(url, k=2).invoke("alpha charger")) == 2
+
+
+def test_rulings_filter_drops_hts_lines(url: str) -> None:
+    docs = retriever(url, k=10, sources="rulings").invoke("delta converter")
+    assert docs and all(d.metadata["source"] == "ruling" for d in docs)
+    assert any(d.metadata["source"] == "hts" for d in retriever(url, k=10).invoke("x"))
+
+
+def test_other_collection_is_never_returned(url: str) -> None:
+    docs = retriever(url, k=10).invoke("alpha charger")
+    assert len(docs) == 4
+    assert all(d.metadata["ref"] != "N399999" for d in docs)
+
+
+def test_hostile_text_is_only_a_parameter(url: str) -> None:
+    docs = retriever(url).invoke("x'); DROP TABLE rag.chunks; --")
+    assert len(docs) == 3
+    assert len(retriever(url).invoke("alpha charger")) == 3
+
+
+def test_missing_collection_is_named(url: str) -> None:
+    with pytest.raises(RetrievalError, match="collection t_missing not found"):
+        retriever(url, collection="t_missing").invoke("alpha")
+
+
+def test_model_mismatch_is_refused(url: str) -> None:
+    with pytest.raises(RetrievalError, match="other/model"):
+        retriever(url, model="other/model").invoke("alpha")
+
+
+def test_wrong_dimension_is_refused(url: str) -> None:
+    with pytest.raises(RetrievalError, match="dimensions"):
+        retriever(url, dims=4).invoke("alpha")
+
+
+def test_connection_is_read_only(url: str) -> None:
+    with (
+        connect_readonly(url) as conn,
+        pytest.raises(psycopg.errors.ReadOnlySqlTransaction),
+    ):
+        conn.execute("DELETE FROM rag.collections WHERE name = 'nothing'")
