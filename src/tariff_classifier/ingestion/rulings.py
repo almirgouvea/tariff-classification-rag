@@ -82,8 +82,10 @@ _DUTY_NOTICE = re.compile(
     r"|\badditional tariffs\b|^At this time,? (?:products|your product)\b",
     re.IGNORECASE,
 )
-# Fewer words than this is a fragment of a sentence broken across lines ("At", "of duty.").
+# Fewer words than this is a fragment of a sentence broken across lines ("At", "of duty."),
+# except CBP's verdict on the requester's suggested code, which must stay with it.
 _MIN_WORDS = 3
+_VERDICT = re.compile(r"We (?:dis)?agree\.?", re.IGNORECASE)
 # Section 301 and other chapter 99 surcharges: out of scope for classification.
 _CHAPTER_99 = re.compile(r"\bChapter 99\b|\b99\d\d\.\d\d", re.IGNORECASE)
 _HOLDING = re.compile(
@@ -147,7 +149,7 @@ def _body_sentences(tagged: list[tuple[int, str]]) -> list[tuple[int, str]]:
             _DROPPED_START.match(sentence)
             or _DATE_ONLY.fullmatch(sentence)
             or _DUTY_NOTICE.search(sentence)
-            or len(sentence.split()) < _MIN_WORDS
+            or (len(sentence.split()) < _MIN_WORDS and not _VERDICT.fullmatch(sentence))
             or _CHAPTER_99.search(sentence)
             or _REFERRAL.search(sentence)
         ):

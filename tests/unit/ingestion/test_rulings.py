@@ -180,3 +180,12 @@ def test_duty_notices_are_dropped() -> None:
     assert sections.description == (DEFAULT_DESCRIPTION,)
     assert sections.analysis == ()
     assert sections.holding == (DEFAULT_REASONING,)
+
+
+def test_short_verdicts_are_kept() -> None:
+    suggestion = (
+        "In your request, you suggest that the correct classification for the charger is "
+        "8504.40.9580, HTSUS. We disagree."
+    )
+    sections = split_ruling(letter(sep="\r\r", analysis=suggestion + "\r\rWe agree."))
+    assert sections.analysis == (suggestion, "We agree.")
