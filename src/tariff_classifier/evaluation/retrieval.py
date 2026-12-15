@@ -10,6 +10,14 @@ The selection rule was fixed before any number was seen (rule 9 keeps it on dev)
 hit@8 at 6 digits (8 = chunks the prompt gets), then MRR@10, then hit@1. The top
 configuration is a finalist; the runner-up too when it is within one case on hit@8. Never
 more than two.
+
+Stage 7 compares search variants (full-text, hybrid, rerankers) on one collection, with a
+stricter rule also fixed before any number: the same ordering, and a single finalist, the
+best variant strictly above the vector search (ties go to the simpler variant). One finalist
+means one LLM comparison, with no correction for multiple tests, so the smallest gain the
+McNemar test can show stays 6 cases to 0. When nothing beats the vector search, it stays.
+Variants are also compared case by case: how many cases the first right chunk moved up or
+down, with a sign test (the exact McNemar computation on the cases that moved).
 """
 
 from collections import Counter
@@ -23,6 +31,9 @@ from pydantic import BaseModel
 from tariff_classifier.domain.models import HTSCode, Level
 from tariff_classifier.evalset.publish import EvalCase
 from tariff_classifier.evaluation.scoring import SUPPORT_BANDS, Rate, rate_of, support_band
+from tariff_classifier.evaluation.stats import mcnemar_p
+from tariff_classifier.retrieval.rerank import RerankKind
+from tariff_classifier.retrieval.search import VARIANTS, SearchKind, SearchSpec
 from tariff_classifier.retrieval.vector import Sources
 
 EVAL_K: Final = 10
@@ -60,6 +71,17 @@ class RetrievalResult(BaseModel):
     commit: str
     metrics: RetrievalMetrics
     cases: list[CaseRank]
+    # Stage 7; stage-6 files have none of these and read as the vector search.
+    search: SearchKind = "vector"
+    rerank: RerankKind = "none"
+    rerank_model: str | None = None
+    candidates: int | None = None
+    rrf_k: int | None = None
+    fusion_depth: int | None = None
+
+    @property
+    def variant(self) -> str:
+        return SearchSpec(search=self.search, rerank=self.rerank).variant
 
 
 def first_hit(
@@ -132,3 +154,67 @@ def select_finalists(results: Sequence[RetrievalResult]) -> list[RetrievalResult
     top, second = ranked[0], ranked[1]
     gap = _key(top)[0] - _key(second)[0]
     return [top, second] if gap <= 1 else [top]
+
+
+def select_variant(results: Sequence[RetrievalResult]) -> RetrievalResult | None:
+    """The single finalist: the best variant strictly above the vector search, or None."""
+    baseline = [r for r in results if r.variant == "vector"]
+    if len(baseline) != 1:
+        raise ValueError(f"need exactly one vector result, got {len(baseline)}")
+    floor = _key(baseline[0])
+    above = [r for r in results if _key(r) > floor]
+    if not above:
+        return None
+    return min(
+        above,
+        key=lambda r: (tuple(-x for x in _key(r)), VARIANTS.index(r.variant)),
+    )
+
+
+class RankComparison(BaseModel):
+    a: str
+    b: str
+    improved: list[str]
+    worsened: list[str]
+    same: int
+    sign_p: float
+    hit_8: tuple[int, int, float]  # cases only a finds, only b finds, McNemar p
+    hit_1: tuple[int, int, float]
+
+
+def _paired(a: list[bool], b: list[bool]) -> tuple[int, int, float]:
+    only_a = sum(x and not y for x, y in zip(a, b, strict=True))
+    only_b = sum(y and not x for x, y in zip(a, b, strict=True))
+    return only_a, only_b, mcnemar_p(only_a, only_b)
+
+
+def compare_ranks(a: RetrievalResult, b: RetrievalResult) -> RankComparison:
+    """Case by case, where the first right chunk moved from a to b (a miss ranks EVAL_K + 1)."""
+    if a.set_sha256 != b.set_sha256:
+        raise ValueError("the two results were measured on another dev set")
+    if [c.id for c in a.cases] != [c.id for c in b.cases]:
+        raise ValueError("the two results must cover the same cases in the same order")
+    improved, worsened, same = [], [], 0
+    for case_a, case_b in zip(a.cases, b.cases, strict=True):
+        rank_a = case_a.rank_6 if case_a.rank_6 is not None else EVAL_K + 1
+        rank_b = case_b.rank_6 if case_b.rank_6 is not None else EVAL_K + 1
+        if rank_b < rank_a:
+            improved.append(case_a.id)
+        elif rank_b > rank_a:
+            worsened.append(case_a.id)
+        else:
+            same += 1
+    ranks_a = [c.rank_6 for c in a.cases]
+    ranks_b = [c.rank_6 for c in b.cases]
+    return RankComparison(
+        a=a.variant,
+        b=b.variant,
+        improved=improved,
+        worsened=worsened,
+        same=same,
+        sign_p=mcnemar_p(len(improved), len(worsened)),
+        hit_8=_paired(
+            [_within(r, SELECTION_K) for r in ranks_a], [_within(r, SELECTION_K) for r in ranks_b]
+        ),
+        hit_1=_paired([_within(r, 1) for r in ranks_a], [_within(r, 1) for r in ranks_b]),
+    )
