@@ -227,6 +227,31 @@ uv run python -m tariff_classifier.evaluation compare RUN_A RUN_B               
 - **The LLM-only baseline** beats the most-common floor on every level (McNemar p < 0.001 at 4, 6 and 8 digits). When it gives a valid code it is usually right (72% at 6 digits on test), but 20 of its 21 in-scope abstentions on test are codes the HTS does not have. On the dev set, 8 of 15 such codes had the right first 6 digits, and some were lines from older HTS editions (8539.50, split in 2022). Without retrieval the model knows the product but not the current schedule; that is what retrieval has to fix. On the dev set it scored 48% [34.8–61.5] at 6 digits.
 - **The search index (stage 5)** holds 256 NY chapter 85 rulings (252 description, 144 analysis and 255 holding chunks) and the 982 current HTS chapter 85 lines: 1,633 chunks embedded with `nemotron-3.5-embed-1b` in about 2.5 minutes, at no cost. Four rulings were left out for possible personal data, and none of the 118 excluded rulings is in it. Its inputs, counts and ruling numbers are in [`data/manifest/index_sections__nemotron-3.5-embed-1b.json`](data/manifest/index_sections__nemotron-3.5-embed-1b.json).
 
+### Retrieval on dev (stage 6)
+
+Before any LLM call, the search alone is measured on the 50 in-scope dev cases: is a chunk whose codes match the expected code at 6 digits among the first k results? Four collections (two chunking strategies × two embedding models) are searched over all chunks or over ruling chunks only. The rule fixed before measuring: rank by hit@8 (8 chunks go into the prompt), then MRR@10, then hit@1; the runner-up is a finalist only if it is within 1 case on hit@8.
+
+```bash
+uv run python -m tariff_classifier.evaluation retrieval --collection sections__voyage-4-large --sources all
+uv run python -m tariff_classifier.evaluation retrieval-rank
+```
+
+| Collection | Sources | hit@1 | hit@5 | hit@8 | hit@10 | MRR@10 | hit@5, 4-digit |
+| :---- | :---- | :----: | :----: | :----: | :----: | :----: | :----: |
+| **sections, voyage-4-large** (finalist) | all | 58% | 88% | **92% [81.2–96.8]** | 92% | 0.702 | 92% |
+| windows, voyage-4-large | all | 56% | 84% | 86% [73.8–93.0] | 86% | 0.662 | 90% |
+| sections, nemotron-3.5-embed-1b | all | 60% | 84% | 84% [71.5–91.7] | 84% | 0.688 | 88% |
+| windows, nemotron-3.5-embed-1b | all | 50% | 72% | 80% [67.0–88.8] | 80% | 0.594 | 78% |
+| sections, voyage-4-large | rulings | 50% | 70% | 74% [60.4–84.1] | 76% | 0.586 | 84% |
+| windows, voyage-4-large | rulings | 48% | 68% | 72% [58.3–82.5] | 72% | 0.556 | 84% |
+| sections, nemotron-3.5-embed-1b | rulings | 54% | 70% | 70% [56.2–80.9] | 70% | 0.610 | 88% |
+| windows, nemotron-3.5-embed-1b | rulings | 54% | 64% | 70% [56.2–80.9] | 70% | 0.590 | 80% |
+
+- **HTS lines matter most.** Searching rulings and HTS lines together raises hit@8 by 10 to 18 points in every collection. The two cases whose heading has no ruling left in the index can only be found through an HTS line.
+- **Neither source crowds out the other.** In the finalist, the first matching chunk in the top 8 is a ruling in 29 cases and an HTS line in 17, although HTS lines are much shorter than ruling chunks (30–80 tokens against up to 400).
+- **Splitting by section beats fixed windows** with both embedding models, and voyage-4-large beats nemotron-3.5-embed-1b at hit@8 with both chunkings. With 50 cases these gaps (3 to 8 points) sit inside each other's intervals: the ranking is a reasoned choice, not a proven difference.
+- **One finalist.** The runner-up is 3 cases behind on hit@8, so only `sections__voyage-4-large` over all sources goes on to the LLM run. Each result, with its collection's input hash and the code commit, is in [`evals/retrieval/`](evals/retrieval/).
+
 ## Design decisions
 
 | Decision | Alternatives considered | Why |

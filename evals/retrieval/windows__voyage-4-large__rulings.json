@@ -1,0 +1,430 @@
+{
+  "collection": "windows__voyage-4-large",
+  "sources": "rulings",
+  "k": 10,
+  "embedding_model": "voyage-4-large",
+  "inputs_sha256": "d0b7c9c71618f01266df27c47e41a56268faaf82b6816b6497654c869a6b81c4",
+  "built_at": "2026-12-15T19:36:30.157318Z",
+  "set_sha256": "034ea708871c661851c71ed4822033db9511a4a001633fc1237fd972f4226473",
+  "commit": "f51afea5a275947fa2f2c2e927ea03709539fde1",
+  "metrics": {
+    "n": 50,
+    "hit_6": {
+      "1": {
+        "k": 24,
+        "n": 50,
+        "rate": 0.48,
+        "low": 0.3479691239550571,
+        "high": 0.6148848774119157
+      },
+      "5": {
+        "k": 34,
+        "n": 50,
+        "rate": 0.68,
+        "low": 0.5418944286372394,
+        "high": 0.792419559060006
+      },
+      "8": {
+        "k": 36,
+        "n": 50,
+        "rate": 0.72,
+        "low": 0.5833461285401034,
+        "high": 0.8252598564231963
+      },
+      "10": {
+        "k": 36,
+        "n": 50,
+        "rate": 0.72,
+        "low": 0.5833461285401034,
+        "high": 0.8252598564231963
+      }
+    },
+    "mrr_6": 0.5563809523809524,
+    "hit_5_heading": {
+      "k": 42,
+      "n": 50,
+      "rate": 0.84,
+      "low": 0.7148551903823401,
+      "high": 0.9166267863791231
+    },
+    "hit_8_by_source": {
+      "ruling": 36,
+      "hts": 0
+    },
+    "hit_8_by_support": {
+      "0": {
+        "k": 0,
+        "n": 2,
+        "rate": 0.0,
+        "low": 0.0,
+        "high": 0.6576280471103807
+      },
+      "1-4": {
+        "k": 8,
+        "n": 13,
+        "rate": 0.6153846153846154,
+        "low": 0.35522480972268555,
+        "high": 0.8229055341876319
+      },
+      "5+": {
+        "k": 28,
+        "n": 35,
+        "rate": 0.8,
+        "low": 0.6410806339053748,
+        "high": 0.899576805540992
+      }
+    }
+  },
+  "cases": [
+    {
+      "id": "N345316",
+      "rank_6": null,
+      "rank_4": null,
+      "source": null,
+      "support": "0"
+    },
+    {
+      "id": "N345342",
+      "rank_6": null,
+      "rank_4": null,
+      "source": null,
+      "support": "5+"
+    },
+    {
+      "id": "N347241",
+      "rank_6": 1,
+      "rank_4": 1,
+      "source": "ruling",
+      "support": "5+"
+    },
+    {
+      "id": "N347753",
+      "rank_6": 1,
+      "rank_4": 1,
+      "source": "ruling",
+      "support": "5+"
+    },
+    {
+      "id": "N348142",
+      "rank_6": 1,
+      "rank_4": 1,
+      "source": "ruling",
+      "support": "1-4"
+    },
+    {
+      "id": "N348388",
+      "rank_6": null,
+      "rank_4": null,
+      "source": null,
+      "support": "5+"
+    },
+    {
+      "id": "N348693",
+      "rank_6": 7,
+      "rank_4": 2,
+      "source": "ruling",
+      "support": "5+"
+    },
+    {
+      "id": "N348752",
+      "rank_6": 1,
+      "rank_4": 1,
+      "source": "ruling",
+      "support": "1-4"
+    },
+    {
+      "id": "N349718",
+      "rank_6": null,
+      "rank_4": 1,
+      "source": null,
+      "support": "1-4"
+    },
+    {
+      "id": "N350689",
+      "rank_6": 1,
+      "rank_4": 1,
+      "source": "ruling",
+      "support": "1-4"
+    },
+    {
+      "id": "N350913",
+      "rank_6": null,
+      "rank_4": 1,
+      "source": null,
+      "support": "1-4"
+    },
+    {
+      "id": "N351474",
+      "rank_6": 7,
+      "rank_4": 7,
+      "source": "ruling",
+      "support": "5+"
+    },
+    {
+      "id": "N352297",
+      "rank_6": 2,
+      "rank_4": 2,
+      "source": "ruling",
+      "support": "5+"
+    },
+    {
+      "id": "N352322",
+      "rank_6": null,
+      "rank_4": 1,
+      "source": null,
+      "support": "5+"
+    },
+    {
+      "id": "N352330",
+      "rank_6": 1,
+      "rank_4": 1,
+      "source": "ruling",
+      "support": "5+"
+    },
+    {
+      "id": "N352818",
+      "rank_6": 1,
+      "rank_4": 1,
+      "source": "ruling",
+      "support": "5+"
+    },
+    {
+      "id": "N352979",
+      "rank_6": 1,
+      "rank_4": 1,
+      "source": "ruling",
+      "support": "5+"
+    },
+    {
+      "id": "N353063",
+      "rank_6": 1,
+      "rank_4": 1,
+      "source": "ruling",
+      "support": "5+"
+    },
+    {
+      "id": "N353978",
+      "rank_6": 1,
+      "rank_4": 1,
+      "source": "ruling",
+      "support": "5+"
+    },
+    {
+      "id": "N354210",
+      "rank_6": 1,
+      "rank_4": 1,
+      "source": "ruling",
+      "support": "5+"
+    },
+    {
+      "id": "N355229",
+      "rank_6": 5,
+      "rank_4": 5,
+      "source": "ruling",
+      "support": "5+"
+    },
+    {
+      "id": "N355496",
+      "rank_6": 4,
+      "rank_4": 4,
+      "source": "ruling",
+      "support": "5+"
+    },
+    {
+      "id": "N356379",
+      "rank_6": 1,
+      "rank_4": 1,
+      "source": "ruling",
+      "support": "5+"
+    },
+    {
+      "id": "N356962",
+      "rank_6": 2,
+      "rank_4": 2,
+      "source": "ruling",
+      "support": "5+"
+    },
+    {
+      "id": "N357694",
+      "rank_6": null,
+      "rank_4": null,
+      "source": null,
+      "support": "5+"
+    },
+    {
+      "id": "N357985",
+      "rank_6": 1,
+      "rank_4": 1,
+      "source": "ruling",
+      "support": "5+"
+    },
+    {
+      "id": "N357991",
+      "rank_6": 1,
+      "rank_4": 1,
+      "source": "ruling",
+      "support": "5+"
+    },
+    {
+      "id": "N358086",
+      "rank_6": 1,
+      "rank_4": 1,
+      "source": "ruling",
+      "support": "1-4"
+    },
+    {
+      "id": "N358121",
+      "rank_6": 4,
+      "rank_4": 4,
+      "source": "ruling",
+      "support": "5+"
+    },
+    {
+      "id": "N358983",
+      "rank_6": 1,
+      "rank_4": 1,
+      "source": "ruling",
+      "support": "5+"
+    },
+    {
+      "id": "N359115",
+      "rank_6": 3,
+      "rank_4": 2,
+      "source": "ruling",
+      "support": "5+"
+    },
+    {
+      "id": "N359472",
+      "rank_6": null,
+      "rank_4": 4,
+      "source": null,
+      "support": "1-4"
+    },
+    {
+      "id": "N359479",
+      "rank_6": 1,
+      "rank_4": 1,
+      "source": "ruling",
+      "support": "1-4"
+    },
+    {
+      "id": "N359962",
+      "rank_6": 1,
+      "rank_4": 1,
+      "source": "ruling",
+      "support": "1-4"
+    },
+    {
+      "id": "N360281",
+      "rank_6": 2,
+      "rank_4": 2,
+      "source": "ruling",
+      "support": "5+"
+    },
+    {
+      "id": "N360635",
+      "rank_6": 1,
+      "rank_4": 1,
+      "source": "ruling",
+      "support": "5+"
+    },
+    {
+      "id": "N361009",
+      "rank_6": null,
+      "rank_4": 4,
+      "source": null,
+      "support": "1-4"
+    },
+    {
+      "id": "N362044",
+      "rank_6": 1,
+      "rank_4": 1,
+      "source": "ruling",
+      "support": "5+"
+    },
+    {
+      "id": "N362482",
+      "rank_6": 1,
+      "rank_4": 1,
+      "source": "ruling",
+      "support": "5+"
+    },
+    {
+      "id": "N362523",
+      "rank_6": 1,
+      "rank_4": 1,
+      "source": "ruling",
+      "support": "1-4"
+    },
+    {
+      "id": "N362770",
+      "rank_6": 1,
+      "rank_4": 1,
+      "source": "ruling",
+      "support": "1-4"
+    },
+    {
+      "id": "N362917",
+      "rank_6": null,
+      "rank_4": 4,
+      "source": null,
+      "support": "5+"
+    },
+    {
+      "id": "N362995",
+      "rank_6": null,
+      "rank_4": null,
+      "source": null,
+      "support": "5+"
+    },
+    {
+      "id": "N363283",
+      "rank_6": null,
+      "rank_4": 1,
+      "source": null,
+      "support": "5+"
+    },
+    {
+      "id": "N363538",
+      "rank_6": 1,
+      "rank_4": 1,
+      "source": "ruling",
+      "support": "5+"
+    },
+    {
+      "id": "N366277",
+      "rank_6": 4,
+      "rank_4": 1,
+      "source": "ruling",
+      "support": "5+"
+    },
+    {
+      "id": "N366719",
+      "rank_6": 2,
+      "rank_4": 2,
+      "source": "ruling",
+      "support": "5+"
+    },
+    {
+      "id": "N366724",
+      "rank_6": null,
+      "rank_4": null,
+      "source": null,
+      "support": "0"
+    },
+    {
+      "id": "N366729",
+      "rank_6": null,
+      "rank_4": null,
+      "source": null,
+      "support": "1-4"
+    },
+    {
+      "id": "N366742",
+      "rank_6": 4,
+      "rank_4": 4,
+      "source": "ruling",
+      "support": "5+"
+    }
+  ]
+}
