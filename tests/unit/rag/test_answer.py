@@ -1,7 +1,15 @@
 import pytest
+from langchain_core.messages import AIMessage
 
 from tariff_classifier.domain.models import AbstainReason
-from tariff_classifier.rag.answer import LlmAnswer, resolve_code
+from tariff_classifier.rag.answer import (
+    LlmAnswer,
+    RagAnswer,
+    read_answer,
+    resolve_code,
+    valid_citations,
+)
+from tariff_classifier.rag.pricing import PRICES
 
 VALID = frozenset({"85176200", "8517620090", "85044095"})
 
@@ -67,3 +75,34 @@ def test_a_line_listed_only_by_its_ten_digit_code_still_exists(raw: str, expecte
 
 def test_a_shared_six_digit_prefix_does_not_make_a_line_exist() -> None:
     assert resolve_code("8528.52.1000", ONLY_TEN_DIGITS) == "invalid_code"
+
+
+def test_valid_citations_keep_only_retrieved_rulings_in_order() -> None:
+    raw = ["n300002", "NY N300001", " N999999 ", "N300002", "8517.62.0090"]
+    assert valid_citations(raw, ["N300001", "N300002"]) == ("N300002", "N300001")
+    assert valid_citations([], ["N300001"]) == ()
+
+
+def _result(parsed: object, stop: str = "end_turn") -> dict[str, object]:
+    raw = AIMessage(
+        content="",
+        usage_metadata={"input_tokens": 800, "output_tokens": 1200, "total_tokens": 2000},
+        response_metadata={"stop_reason": stop},
+    )
+    return {"raw": raw, "parsed": parsed, "parsing_error": None}
+
+
+def test_read_answer_matches_the_llm_only_rules() -> None:
+    price = PRICES["claude-haiku-5-5"]
+    valid = frozenset({"8517620090"})
+    ok = LlmAnswer(code="8517.62.0090", rationale="r")
+    outcome, parsed, cost = read_answer(_result(ok), LlmAnswer, valid, price)
+    assert str(outcome) == "8517.62.0090" and parsed == ok
+    assert cost == pytest.approx(0.00068)
+    assert read_answer(_result(ok, "refusal"), LlmAnswer, valid, price)[0] == "refused"
+    assert read_answer(_result(ok, "max_tokens"), LlmAnswer, valid, price)[0] == "unparsable"
+    assert read_answer(_result(None), LlmAnswer, valid, price)[0] == "unparsable"
+    invented = LlmAnswer(code="8517.99.9999", rationale="r")
+    assert read_answer(_result(invented), LlmAnswer, valid, price)[0] == "invalid_code"
+    rag = RagAnswer(code="8517.62.0090", rationale="r", cited_rulings=["N1"])
+    assert read_answer(_result(rag), LlmAnswer, valid, price)[0] == "unparsable"  # wrong type

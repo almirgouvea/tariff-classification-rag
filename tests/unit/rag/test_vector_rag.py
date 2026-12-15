@@ -1,0 +1,125 @@
+"""The vector RAG classifier against a fake retriever and fake models (rule 6)."""
+
+from typing import Any
+
+import pytest
+from langchain_core.callbacks import CallbackManagerForRetrieverRun
+from langchain_core.documents import Document
+from langchain_core.messages import AIMessage, BaseMessage
+from langchain_core.retrievers import BaseRetriever
+from langchain_core.runnables import RunnableConfig, RunnableLambda
+from pydantic import Field
+
+from tariff_classifier.rag.answer import RagAnswer
+from tariff_classifier.rag.pricing import PRICES
+from tariff_classifier.rag.vector_rag import VectorRagClassifier
+
+VALID = frozenset({"8517620090", "85044095"})
+USAGE = {"input_tokens": 800, "output_tokens": 1200, "total_tokens": 2000}
+LLM_COST = 0.00068
+DESCRIPTION = "A wireless router"  # 17 characters: 5 estimated tokens
+QUERY_COST = 5 * 0.12 / 1_000_000
+
+
+def doc(ref: str, source: str = "ruling", code: str = "8517.62.0090") -> Document:
+    return Document(
+        page_content=f"text {ref}", metadata={"ref": ref, "source": source, "codes": [code]}
+    )
+
+
+DOCS = [doc("N300001"), doc("8517.62.0090", "hts"), doc("N300002")]
+
+
+class Fixed(BaseRetriever):
+    documents: list[Document]
+    tags_seen: list[list[str]] = Field(default_factory=list)
+
+    def _get_relevant_documents(
+        self, query: str, *, run_manager: CallbackManagerForRetrieverRun
+    ) -> list[Document]:
+        self.tags_seen.append(list(run_manager.tags))
+        return self.documents
+
+
+def model(
+    parsed: RagAnswer | None, stop: str = "end_turn", seen: list[Any] | None = None
+) -> RunnableLambda[list[BaseMessage], dict[str, Any]]:
+    raw = AIMessage(content="", usage_metadata=USAGE, response_metadata={"stop_reason": stop})
+
+    def answer(messages: list[BaseMessage], config: RunnableConfig) -> dict[str, Any]:
+        if seen is not None:
+            seen.append((messages, config.get("tags")))
+        return {"raw": raw, "parsed": parsed, "parsing_error": None}
+
+    return RunnableLambda(answer)
+
+
+def answer(code: str | None, *cited: str) -> RagAnswer:
+    return RagAnswer(code=code, rationale="Because.", cited_rulings=list(cited))
+
+
+def classifier(
+    llm: Any, documents: list[Document] = DOCS, config: RunnableConfig | None = None
+) -> VectorRagClassifier:
+    return VectorRagClassifier(
+        Fixed(documents=documents),
+        llm,
+        valid_codes=VALID,
+        price=PRICES["claude-haiku-5-5"],
+        query_price_per_mtok=0.12,
+        invoke_config=config,
+    )
+
+
+def test_valid_code_is_returned_with_retrieved_citations_and_cost() -> None:
+    result = classifier(model(answer("8517.62.0090", "N300002", "N300001")))(DESCRIPTION)
+    assert str(result.code) == "8517.62.0090" and result.abstain_reason is None
+    assert result.cited_rulings == ("N300002", "N300001")
+    assert result.cost_usd == pytest.approx(LLM_COST + QUERY_COST)
+
+
+def test_citation_not_retrieved_is_dropped() -> None:
+    result = classifier(model(answer("8517.62.0090", "N399999", "N300001")))(DESCRIPTION)
+    assert result.cited_rulings == ("N300001",)
+
+
+def test_hts_line_refs_are_never_citations() -> None:
+    result = classifier(model(answer("8517.62.0090", "8517.62.0090")))(DESCRIPTION)
+    assert result.cited_rulings == ()
+
+
+def test_invented_code_is_an_abstention_with_cost_and_no_citations() -> None:
+    result = classifier(model(answer("8517.99.9999", "N300001")))(DESCRIPTION)
+    assert result.code is None and result.abstain_reason == "invalid_code"
+    assert result.cited_rulings == ()
+    assert result.cost_usd == pytest.approx(LLM_COST + QUERY_COST)
+
+
+@pytest.mark.parametrize(("stop", "reason"), [("refusal", "refused"), ("max_tokens", "unparsable")])
+def test_refusal_and_cut_answers_are_abstentions(stop: str, reason: str) -> None:
+    result = classifier(model(answer("8517.62.0090", "N300001"), stop))(DESCRIPTION)
+    assert result.code is None and result.abstain_reason == reason
+
+
+def test_empty_retrieval_still_answers() -> None:
+    seen: list[Any] = []
+    result = classifier(model(answer("8517.62.0090"), seen=seen), documents=[])(DESCRIPTION)
+    assert str(result.code) == "8517.62.0090"
+    messages, _ = seen[0]
+    assert "<retrieved_context>\n</retrieved_context>" in messages[1].content
+
+
+def test_retriever_and_model_get_the_tracing_config() -> None:
+    seen: list[Any] = []
+    retriever = Fixed(documents=DOCS)
+    rag = VectorRagClassifier(
+        retriever,
+        model(answer("8517.62.0090"), seen=seen),
+        valid_codes=VALID,
+        price=PRICES["claude-haiku-5-5"],
+        query_price_per_mtok=0.0,
+        invoke_config={"tags": ["trace-me"]},
+    )
+    rag(DESCRIPTION)
+    assert "trace-me" in retriever.tags_seen[0]
+    assert "trace-me" in seen[0][1]

@@ -9,13 +9,13 @@ the SDK's retries) propagate, and the run records them as failures to retry.
 from typing import Any, Final, Literal, cast
 
 from langchain_anthropic import ChatAnthropic
-from langchain_core.messages import AIMessage, BaseMessage
+from langchain_core.messages import BaseMessage
 from langchain_core.runnables import Runnable, RunnableConfig
-from pydantic import SecretStr
+from pydantic import BaseModel, SecretStr
 
-from tariff_classifier.domain.models import AbstainReason, Classification, HTSCode
-from tariff_classifier.rag.answer import LlmAnswer, resolve_code
-from tariff_classifier.rag.pricing import Price, cost_usd
+from tariff_classifier.domain.models import Classification, HTSCode
+from tariff_classifier.rag.answer import LlmAnswer, read_answer
+from tariff_classifier.rag.pricing import Price
 from tariff_classifier.rag.prompt import build_messages
 
 # What chat_model.with_structured_output(LlmAnswer, method="json_schema", include_raw=True)
@@ -28,13 +28,15 @@ MAX_TOKENS = 4096  # room for thinking plus the JSON answer; a cut answer never 
 STRUCTURED_OUTPUT: Final[Literal["json_schema"]] = "json_schema"
 
 
-def build_structured_model(api_key: SecretStr) -> StructuredModel:
+def build_structured_model(
+    api_key: SecretStr, schema: type[BaseModel] = LlmAnswer
+) -> StructuredModel:
     """Claude with native structured output: the API returns JSON in the LlmAnswer schema.
 
     No temperature: this model rejects any value other than the default.
     """
     chat = ChatAnthropic(model=MODEL, api_key=api_key, effort=EFFORT, max_tokens=MAX_TOKENS)
-    structured = chat.with_structured_output(LlmAnswer, method=STRUCTURED_OUTPUT, include_raw=True)
+    structured = chat.with_structured_output(schema, method=STRUCTURED_OUTPUT, include_raw=True)
     # With include_raw=True the output is always the raw/parsed/parsing_error dict, and the
     # model accepts any message list; LangChain's signature types both more loosely.
     return cast(StructuredModel, structured)
@@ -56,26 +58,7 @@ class LlmOnlyClassifier:
 
     def __call__(self, description: str) -> Classification:
         result = self._model.invoke(build_messages(description), config=self._invoke_config)
-        raw = result.get("raw")
-        usage = raw.usage_metadata if isinstance(raw, AIMessage) else None
-        cost = cost_usd(
-            self._price,
-            usage["input_tokens"] if usage else None,
-            usage["output_tokens"] if usage else None,
-        )
-        parsed = result.get("parsed")
-        stop_reason = (
-            raw.response_metadata.get("stop_reason") if isinstance(raw, AIMessage) else None
-        )
-        outcome: HTSCode | AbstainReason
-        if stop_reason == "refusal":
-            outcome = "refused"
-        elif stop_reason == "max_tokens" or not isinstance(parsed, LlmAnswer):
-            # LangChain repairs partial JSON, so an answer cut at max_tokens may still parse:
-            # whatever it holds was never finished, so it does not count.
-            outcome = "unparsable"
-        else:
-            outcome = resolve_code(parsed.code, self._valid_codes)
+        outcome, _, cost = read_answer(result, LlmAnswer, self._valid_codes, self._price)
         if isinstance(outcome, HTSCode):
             return Classification(code=outcome, cost_usd=cost)
         return Classification(code=None, abstain_reason=outcome, cost_usd=cost)
