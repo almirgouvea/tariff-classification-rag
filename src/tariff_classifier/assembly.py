@@ -20,7 +20,12 @@ from langchain_core.retrievers import BaseRetriever
 from pydantic import SecretStr
 
 from tariff_classifier.config import ProviderSettings
-from tariff_classifier.embeddings import EmbeddingSpec, build_embeddings, spec_for_model_id
+from tariff_classifier.embeddings import (
+    VOYAGE_TIMEOUT_S,
+    EmbeddingSpec,
+    build_embeddings,
+    spec_for_model_id,
+)
 from tariff_classifier.errors import ConfigurationError
 from tariff_classifier.hts_table import HtsTable, load_hts
 from tariff_classifier.rag.answer import RagAnswer
@@ -116,6 +121,7 @@ def rag_config(
         "sources": sources,
         "timeout_s": str(TIMEOUT_S),
         "max_retries": str(MAX_RETRIES),
+        "embedding_timeout_s": str(VOYAGE_TIMEOUT_S) if spec.provider == "voyage" else "default",
         **search_config(search),
     }
 

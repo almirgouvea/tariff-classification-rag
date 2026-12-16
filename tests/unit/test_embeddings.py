@@ -118,3 +118,12 @@ def test_spec_for_model_id_finds_both_and_refuses_unknown() -> None:
     assert spec_for_model_id("nvidia/nemotron-3.5-embed-1b").name == "nemotron-3.5-embed-1b"
     with pytest.raises(ConfigurationError, match="no embedding model registered for other/model"):
         spec_for_model_id("other/model")
+
+
+def test_voyage_calls_time_out() -> None:
+    # The library default is 600 s: a stalled provider would hold an API worker for 10 minutes.
+    settings = Settings(_env_file=None, database_url=DB_URL, voyage_api_key=SecretStr("al-test"))
+    model = build_embeddings(EMBEDDINGS["voyage-4-large"], settings)
+    assert isinstance(model, VoyageAIEmbeddings)
+    assert model._client._params["request_timeout"] == embeddings.VOYAGE_TIMEOUT_S == 30.0
+    assert model._client._params["base_url"] == "https://ai.mongodb.com/v1"

@@ -104,6 +104,7 @@ def test_build_rag_classifier_wires_collection_model_and_hts(data_dir: Path) -> 
     assert assembled.config["collection"] == STORED.name
     assert assembled.config["embedding_model"] == "voyage-4-large"
     assert assembled.config["k"] == "8" and assembled.config["timeout_s"] == "30.0"
+    assert assembled.config["embedding_timeout_s"] == "30.0"
     assert "LEAK" not in json.dumps(assembled.config)
     assert assembled.tracing is None
 

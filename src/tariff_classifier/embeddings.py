@@ -22,6 +22,7 @@ from langchain_core.embeddings import Embeddings
 from langchain_nvidia_ai_endpoints import NVIDIAEmbeddings
 from langchain_voyageai import VoyageAIEmbeddings
 from pydantic import BaseModel, ConfigDict
+from voyageai.client import Client as VoyageClient
 
 from tariff_classifier.config import ProviderSettings
 from tariff_classifier.errors import ConfigurationError
@@ -30,6 +31,8 @@ from tariff_classifier.errors import ConfigurationError
 # published; users report about 40 requests per minute).
 BATCH_SIZE: Final = 32
 PAUSE_S: Final = 1.6
+# Seconds per Voyage request; the library default (600 s) would hold an API worker for 10 min.
+VOYAGE_TIMEOUT_S: Final = 30.0
 
 
 class EmbeddingSpec(BaseModel):
@@ -96,13 +99,19 @@ def build_embeddings(spec: EmbeddingSpec, settings: ProviderSettings) -> Embeddi
     if spec.provider == "voyage":
         if settings.voyage_api_key is None:
             raise ConfigurationError("VOYAGE_API_KEY is not set: add it to .env")
-        voyage: Embeddings = VoyageAIEmbeddings(
+        voyage = VoyageAIEmbeddings(
             model=spec.model_id,
             voyage_api_key=settings.voyage_api_key,
             base_url=settings.voyage_base_url,
             output_dimension=_voyage_dimension(spec.dimensions),
             truncation=False,
             batch_size=spec.batch_size,
+        )
+        # The LangChain wrapper exposes no timeout, so its sync client is rebuilt with one.
+        voyage._client = VoyageClient(
+            api_key=settings.voyage_api_key.get_secret_value(),
+            base_url=settings.voyage_base_url,
+            timeout=VOYAGE_TIMEOUT_S,
         )
         return voyage
     if settings.nvidia_api_key is None:
