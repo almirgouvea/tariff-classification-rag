@@ -27,3 +27,14 @@ def test_description_is_escaped_in_its_block() -> None:
 def test_hashes_are_short_and_stable() -> None:
     assert len(agent_prompt_sha256()) == 12 and agent_prompt_sha256() == agent_prompt_sha256()
     assert len(tools_sha256()) == 12 and tools_sha256() != agent_prompt_sha256()
+
+
+def test_agent_prompt_guides_the_process() -> None:
+    # Run 2 (stage 9): search before looking up a code, check the exact final code, and keep
+    # the most specific heading a ruling supports unless the evidence says otherwise.
+    prompt = " ".join(AGENT_SYSTEM_PROMPT.split())
+    assert "Search first" in prompt
+    assert "only look up codes that appear in the evidence" in prompt
+    assert "check the exact 10-digit code you will answer with hts_lookup" in prompt
+    assert "most specific heading" in prompt
+    assert "residual" in prompt
