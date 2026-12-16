@@ -1,7 +1,9 @@
-import pytest
-from pydantic import ValidationError
+import traceback
 
-from tariff_classifier.config import Settings
+import pytest
+from pydantic import SecretStr, ValidationError
+
+from tariff_classifier.config import ServiceSettings, Settings
 
 DB_URL = "postgresql://user:pass@localhost:5432/customs"
 
@@ -16,6 +18,13 @@ def _clean_env(monkeypatch: pytest.MonkeyPatch) -> None:
         "LANGFUSE_SECRET_KEY",
         "LANGFUSE_BASE_URL",
         "NVIDIA_API_KEY",
+        "VOYAGE_API_KEY",
+        "VOYAGE_BASE_URL",
+        "READER_DATABASE_URL",
+        "READER_DB_PASSWORD",
+        "SERVICE_COLLECTION",
+        "API_RATE_PER_MINUTE",
+        "API_DAILY_QUESTIONS",
     ):
         monkeypatch.delenv(name, raising=False)
 
@@ -82,3 +91,51 @@ def test_nvidia_key_is_secret(monkeypatch: pytest.MonkeyPatch) -> None:
     assert settings.nvidia_api_key is not None
     assert settings.nvidia_api_key.get_secret_value() == "nvapi-LEAK"
     assert "LEAK" not in repr(settings)
+
+
+READER_URL = "postgresql://classifier_reader:reader-pw-42@localhost:5432/customs"
+
+
+def test_service_settings_load_without_database_url(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("READER_DATABASE_URL", READER_URL)
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "sk-ant-x")
+    settings = ServiceSettings(_env_file=None)
+    assert settings.service_collection == "sections__voyage-4-large"
+    assert settings.reader_database_url.get_secret_value() == READER_URL
+    assert (settings.api_rate_per_minute, settings.api_daily_questions) == (10, 200)
+
+
+def test_service_settings_hide_reader_url(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("READER_DATABASE_URL", READER_URL)
+    assert "reader-pw-42" not in repr(ServiceSettings(_env_file=None))
+
+
+def test_missing_reader_url_error_has_no_secret(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "sk-ant-secret")
+    with pytest.raises(ValidationError) as excinfo:
+        ServiceSettings(_env_file=None)
+    assert "sk-ant-secret" not in "".join(traceback.format_exception(excinfo.value))
+
+
+def test_limits_must_be_positive(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("READER_DATABASE_URL", READER_URL)
+    monkeypatch.setenv("API_RATE_PER_MINUTE", "0")
+    with pytest.raises(ValidationError):
+        ServiceSettings(_env_file=None)
+
+
+def test_voyage_base_url_defaults_to_atlas_and_can_change(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("DATABASE_URL", DB_URL)
+    assert Settings(_env_file=None).voyage_base_url == "https://ai.mongodb.com/v1"
+    monkeypatch.setenv("VOYAGE_BASE_URL", "https://api.voyageai.com/v1")
+    assert Settings(_env_file=None).voyage_base_url == "https://api.voyageai.com/v1"
+
+
+def test_reader_db_password_is_secret(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("DATABASE_URL", DB_URL)
+    monkeypatch.setenv("READER_DB_PASSWORD", "rd-pw-LEAK")
+    settings = Settings(_env_file=None)
+    assert "rd-pw-LEAK" not in repr(settings)
+    assert settings.reader_db_password == SecretStr("rd-pw-LEAK")

@@ -132,6 +132,18 @@ def test_build_embeddings_configures_voyage_for_atlas() -> None:
     assert model.model == "voyage-4-large"
 
 
+def test_voyage_embeddings_use_configured_base_url() -> None:
+    settings = Settings(
+        _env_file=None,
+        database_url=DB_URL,
+        voyage_api_key=SecretStr("al-test"),
+        voyage_base_url="https://api.voyageai.com/v1",
+    )
+    model = build_embeddings(EMBEDDINGS["voyage-4-large"], settings)
+    assert isinstance(model, VoyageAIEmbeddings)
+    assert model.base_url == "https://api.voyageai.com/v1"
+
+
 def test_missing_voyage_key_is_named_without_leaking_secrets() -> None:
     settings = Settings(
         _env_file=None,

@@ -25,7 +25,7 @@ from langchain_nvidia_ai_endpoints import NVIDIAEmbeddings
 from langchain_voyageai import VoyageAIEmbeddings
 from pydantic import BaseModel, ConfigDict
 
-from tariff_classifier.config import Settings
+from tariff_classifier.config import ProviderSettings
 from tariff_classifier.ingestion.errors import IngestError
 from tariff_classifier.providers import VOYAGE_BASE_URL as VOYAGE_BASE_URL
 
@@ -92,14 +92,14 @@ def _voyage_dimension(dimensions: int) -> VoyageDimension:
     raise IngestError(f"Voyage models return 256, 512, 1024 or 2048 dimensions, not {dimensions}")
 
 
-def build_embeddings(spec: EmbeddingSpec, settings: Settings) -> Embeddings:
+def build_embeddings(spec: EmbeddingSpec, settings: ProviderSettings) -> Embeddings:
     if spec.provider == "voyage":
         if settings.voyage_api_key is None:
             raise IngestError("VOYAGE_API_KEY is not set: add it to .env")
         voyage: Embeddings = VoyageAIEmbeddings(
             model=spec.model_id,
             voyage_api_key=settings.voyage_api_key,
-            base_url=VOYAGE_BASE_URL,
+            base_url=settings.voyage_base_url,
             output_dimension=_voyage_dimension(spec.dimensions),
             truncation=False,
             batch_size=spec.batch_size,
