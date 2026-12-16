@@ -107,7 +107,7 @@ flowchart LR
     subgraph Online["Online (stages 4, 6 to 8)"]
         API["api<br/>FastAPI"] --> UC["rag<br/>classify_product use case"]
         UC --> RET["retrieval<br/>hybrid search + rerank<br/>(BaseRetriever)"]
-        UC --> LLM["LLM<br/>(BaseChatModel: Claude / OpenAI)"]
+        UC --> LLM["LLM<br/>(BaseChatModel: Claude, or open-weight via NVIDIA)"]
         UC --> TAR["TariffLookup<br/>(own Protocol)"]
         RET --> DB
         TAR --> DB
@@ -124,7 +124,7 @@ flowchart LR
 | `domain` | Problem types (`HTSCode`, rulings, results) and own interfaces (`TariffLookup`, `RulingRepository`) | Import database, HTTP or LLM code |
 | `ingestion` | Select the kept rulings from the manifest, split each one into description, analysis and holding (or into fixed-size windows), redact the requester and refuse any ruling where personal data is left; add one document per current HTS chapter 85 line; embed every chunk and rebuild one collection in Postgres in a single transaction. **Refuses any ruling in `evals/index_exclusions.csv`** | Answer questions |
 | `retrieval` | Search as a LangChain `BaseRetriever`, on a read-only connection. Since stage 6: exact cosine search over one collection in pgvector. Since stage 7: Postgres full-text search, hybrid search (reciprocal rank fusion) and reranking (NVIDIA or Voyage), composed from one search spec shared by the evaluation and the classifier | Generate answers |
-| `rag` | The use case: retrieve → prompt → LLM → validate output → attach citations and disclaimer. Since stage 4: the LLM-only classifier, its prompt, the answer schema and the check that a code exists in the HTS, cost from token counts, optional Langfuse tracing. Since stage 6: the vector RAG classifier, its separate prompt and the citation check | Know which database is behind retrieval |
+| `rag` | The use case: retrieve → prompt → LLM → validate output → attach citations and disclaimer. Since stage 4: the LLM-only classifier, its prompt, the answer schema and the check that a code exists in the HTS, cost from token counts, optional Langfuse tracing. Since stage 6: the vector RAG classifier, its separate prompt and the citation check. Since stage 10: a catalog of models (Claude Haiku 5.5 and two open-weight models through NVIDIA) and one reader of stop reasons for both API formats | Know which database is behind retrieval |
 | `agent` (stage 9) | A tool-using agent (`create_agent`) with three read-only tools: `search`, `hts_lookup` and `get_ruling`. Per-question state, a hard limit on model calls and a soft budget on tool calls; records each step for the process metrics | Write anything; serve rulings it has not found |
 | `api` (stage 8) | HTTP: input validation, rate limits, generic error responses, the duty rate looked up in the local HTS, citations with the retrieved passages. Refuses to start on a database role that can write | Hold business rules |
 | `assembly` (stage 8) | The composition root: builds the search, model, prompt and HTS table once, for both the evaluation and the API, so they serve the same system | Answer questions itself |
@@ -279,7 +279,7 @@ Each stage ends with something working. No improvement is accepted without a num
 | 7 ✅ | Hybrid search and reranking | Seven search variants paired against the vector search; accuracy of the finalist |
 | 8 ✅ | FastAPI service, failure handling, evals in GitHub Actions | Cost and latency per question |
 | 9 ✅ | LangChain agent with 3 tools | Does the agent beat the chain? Process adherence (searched, verified the code, rulings grounded) |
-| 10 | Second model provider, plus a free open-weight model | Claude vs. OpenAI vs. an open-weight model (NVIDIA Nemotron): accuracy, cost, latency |
+| 10 | Second model provider: Claude vs. two open-weight model families (Nemotron, Qwen) via NVIDIA | Accuracy, tokens and latency per question |
 | 11 | MCP server exposing the tools | Works in an MCP client |
 | 12 | Demo, write-up and video | — |
 
@@ -429,6 +429,33 @@ The report also shows model and tool calls per question (mean and p95) and how o
 - **Run 2 changed the prompt only:** search first, look up only codes seen in the evidence, prefer the most specific heading over residual ones, and check the exact final code. Process adherence went to 100% on all three rules, accuracy rose by 2 cases, and one of the two losses remained. One more out-of-scope product received a chapter 85 code.
 - **Decision: the chain stays.** +4 points with 4 gained and 2 lost is p = 0.69, far from the bar (about 7 gained against at most 1 lost), and it costs 4.6 times as much per question with nearly twice the latency. The test set was not run (rule 9). In these two runs, the steps of tools asked for in the same turn were recorded in the order they finished, and a `get_ruling` could be served if its search finished first (run 1 read no ruling; run 2 read 3, each in a turn after a search). Both were fixed after the runs; the scores do not depend on step order. The runs are [`evals/runs/20261216-141542-rag-agent-dev/`](evals/runs/20261216-141542-rag-agent-dev/) and [`evals/runs/20261216-142750-rag-agent-dev/`](evals/runs/20261216-142750-rag-agent-dev/).
 
+## Other models (stage 10)
+
+Every number so far comes from one model, Claude Haiku 5.5. Stage 10 asks whether the chosen system (vector RAG, `sections__voyage-4-large`, 8 passages, the same prompt and checks) depends on that model: the same pipeline is run with two open-weight models from other makers, and the comparison shows accuracy, tokens and latency per question.
+
+**Why NVIDIA and not OpenAI.** The project had no OpenAI account or key, and MongoDB Atlas (used for Voyage embeddings) offers embedding and rerank models only, no chat models. NVIDIA's API catalog serves open-weight chat models on the free trial key the project already uses for embeddings. Its API follows OpenAI's format, so adding OpenAI later is one catalog entry and a `ChatOpenAI` builder; the rest of the pipeline already reads either format.
+
+**The models.** Two families, from two makers, of a size close to Haiku's tier, both checked with one live call before planning (stop reason, valid JSON for the answer schema, usage counts):
+
+| Catalog id | Maker | Notes |
+| :---- | :---- | :---- |
+| `claude-haiku-5-5` (default) | Anthropic | the measured system since stage 6 |
+| `nvidia/nemotron-3.5-lightning-30b-a3b` | NVIDIA | open weights, mixture of experts (3B active), reasoning model |
+| `qwen/qwen4-35b-a3b` | Alibaba (Qwen) | open weights, mixture of experts (3B active), reasoning model |
+
+```bash
+uv run python -m tariff_classifier.evaluation run --classifier rag-vector \
+  --collection sections__voyage-4-large --model qwen/qwen4-35b-a3b   # needs NVIDIA_API_KEY
+```
+
+**The free trial records what it is sent.** NVIDIA's trial terms allow it to keep inputs and outputs. Only public text goes there: the product descriptions of the dev set and passages of public CBP rulings, with requesters already redacted at ingestion. Trial models can also be retired without notice (HTTP 410, seen twice in earlier stages); a model retired in the middle of its run leaves the comparison rather than being swapped.
+
+**Limits for free models.** They are reasoning models and spend many output tokens before answering (about 1,200 to 1,700 in the probe), so they get 16,384 output tokens, a 300 s timeout and no retries: a cut answer would count as an abstention for a reason that is not the model's choice, and a retry would hide how often the trial endpoint fails. Haiku keeps its configuration from stage 6, so its run configuration is byte for byte the same as before.
+
+**Tokens per question.** Runs now record input and output tokens per question, and the report shows their means. Tokenizers differ, so the counts compare runs of one model, not models with each other; the trial price is $0, so cost per question says nothing about these models either. Latency is comparable but includes the shared trial endpoint's load.
+
+**Decision rule, fixed before the runs.** One dev run per model. A model replaces Haiku only if, on dev, it is better at 6 digits by McNemar p < 0.05 **and** gets more cases right than it loses, against the stage-6 `rag-vector` dev run (82%, 41/50). A new Haiku run with the current code gives its tokens and latency; it does not move the reference. The test set runs only for a model that wins.
+
 ## Design decisions
 
 | Decision | Alternatives considered | Why |
@@ -532,3 +559,11 @@ The report also shows model and tool calls per question (mean and p95) and how o
 | Parallel tool calls allowed, each counted against the budget | Force one tool per turn | It is the model's default behaviour, and turning it off would change cost and latency. The per-question state is locked (LangChain may run parallel calls on threads), steps keep the order they were asked in, and a `get_ruling` in the same turn as the search that finds its ruling is refused |
 | Stage 9 stopped after 2 of the 3 allowed dev runs; the agent is not adopted and the test set was not run | Use the third run on another prompt change | Run 2 was 4 gained against 2 lost; the bar needs about 7 against 1. A third try would tune the prompt to the dev cases, which is what the run cap exists to prevent |
 | A tool's database or retriever error raises, even after paid calls | Turn it into an abstention | It is infrastructure, not the model's answer: the run records the error class and `--resume` retries the question, so an outage never counts as a wrong answer |
+| A model catalog (`rag/models.py`) and `run --model`, for `rag-vector` only | A new classifier per model; models for every classifier | One pipeline with the model as the only change isolates the model's effect. The agent and the API stay on the chosen model; extending them is a catalog entry when a model earns it |
+| Own NVIDIA adapter: bind the JSON schema as `response_format`, parse the reply ourselves | LangChain's `with_structured_output` | The NVIDIA integration does not support `include_raw`, which every classifier needs to keep the cost of an answer that does not parse. Binding the schema and parsing in one small function keeps the same contract: a bad reply becomes `unparsable` with its cost |
+| One stop-reason reader for both formats (`refusal`, `max_tokens`, `finish_reason: length`) | One reader per provider | Anthropic and OpenAI-style APIs name the same events differently; one function maps both, so a cut or refused answer is the same abstention whichever model gave it |
+| Input and output tokens recorded per question | Cost only | With free models the cost is $0 and says nothing; tokens show how much each model reads and writes. They compare runs of one model, not models with each other (different tokenizers) |
+| The default model's run configuration unchanged; `provider` and `price_note` only for other models | Add the new keys to every run | Earlier runs stay resumable and comparable: the configuration hash of a Haiku run is the same as before stage 10 |
+| Generous limits for free models: 16,384 output tokens, 300 s, no retries | Haiku's limits; calibrate with a paid-for run | They are reasoning models (about 1,200 to 1,700 output tokens in the probe); tight limits would turn thinking into abstentions. No retries, so the run shows how often the trial endpoint fails |
+| One dev run per model, the stage-6 rule (McNemar p < 0.05 and more gained than lost) | Several runs and the best one | The question is whether the system depends on its model, not how far a model can be tuned; one run per model keeps the dev set from being fitted |
+| OpenAI left out, with the place it would plug in documented | Open an account for the comparison | No key, and the NVIDIA API already uses OpenAI's format: adding OpenAI is a catalog entry and a `ChatOpenAI` builder |
