@@ -47,10 +47,18 @@ def test_reader_cannot_write(reader: str, statement: str) -> None:
         conn.execute(statement)
 
 
-def test_reader_cannot_escape_read_only(reader: str) -> None:
-    with psycopg.connect(reader) as conn, pytest.raises(psycopg.Error):
+def test_reader_transactions_default_to_read_only(reader: str) -> None:
+    with psycopg.connect(reader) as conn:
+        assert conn.execute("SHOW transaction_read_only").fetchone() == ("on",)
+        assert conn.execute("SHOW statement_timeout").fetchone() == ("5s",)
+
+
+def test_reader_cannot_write_even_in_a_read_write_transaction(reader: str) -> None:
+    # Read-only is only a default, which a session may lift; the missing privilege still holds.
+    with psycopg.connect(reader) as conn:
         conn.execute("SET TRANSACTION READ WRITE")
-        conn.execute("DELETE FROM rag.chunks")
+        with pytest.raises(psycopg.errors.InsufficientPrivilege):
+            conn.execute("DELETE FROM rag.chunks")
 
 
 def test_create_reader_twice_is_fine(database_url: str, reader: str) -> None:
