@@ -44,6 +44,7 @@ from tariff_classifier.rag.llm_only import (
     build_chat_model,
     build_structured_model,
 )
+from tariff_classifier.rag.models import DEFAULT_MODEL, MODELS, build_nvidia_model
 from tariff_classifier.rag.pricing import PRICES
 from tariff_classifier.rag.prompt import prompt_sha256
 from tariff_classifier.rag.tracing import langfuse_tracing
@@ -75,6 +76,7 @@ class FactoryContext:
     collection: str | None = None  # rag-vector, rag-api and rag-agent
     sources: Sources = "all"
     search: SearchSpec = DEFAULT_SEARCH  # rag-vector only
+    model: str = DEFAULT_MODEL  # rag-vector only: a key of rag.models.MODELS
 
 
 @dataclass(frozen=True)
@@ -207,15 +209,25 @@ def make_rag_vector(
     load_settings: Callable[[], Settings] = Settings,
     build_model: Callable[[SecretStr, type[RagAnswer]], StructuredModel] = build_structured_model,
     open_retriever: OpenRetriever = open_retriever,
+    build_other: assembly.BuildOther = build_nvidia_model,
 ) -> Factory:
-    """Vector RAG: the K_PROMPT nearest chunks of one collection as evidence for Haiku 5.5."""
+    """Vector RAG: the K_PROMPT nearest chunks of one collection as evidence for the model.
+
+    The model is Haiku 5.5 unless the context names another catalog model (stage 10).
+    """
 
     def factory(context: FactoryContext) -> Classifier:
         if context.collection is None:
             raise RunError("rag-vector needs --collection")
+        model = MODELS.get(context.model)
+        if model is None:
+            raise RunError(f"unknown model {context.model}; known: {', '.join(MODELS)}")
         settings = _load_settings(load_settings)
-        if settings.anthropic_api_key is None:
+        # Keys first: no database connection for a run that cannot call its model.
+        if model.provider == "anthropic" and settings.anthropic_api_key is None:
             raise RunError("ANTHROPIC_API_KEY is not set: add it to .env")
+        if model.provider == "nvidia" and settings.nvidia_api_key is None:
+            raise RunError("NVIDIA_API_KEY is not set: add it to .env")
         try:
             hts = load_hts(context.data_dir)
         except ConfigurationError as error:
@@ -227,6 +239,8 @@ def make_rag_vector(
         tags = ["rag-vector", context.set_name, context.collection]
         if not search.is_default:
             tags.append(search.variant)
+        if model.model_id != DEFAULT_MODEL:
+            tags.append(model.model_id)
         assembled = assembly.make_classifier(
             settings,
             retriever,
@@ -238,6 +252,8 @@ def make_rag_vector(
             session_id=context.run_id,
             tags=tags,
             build_model=build_model,
+            model=model,
+            build_other=build_other,
         )
         if assembled.tracing is None:
             print("Langfuse keys not set: running without traces", file=sys.stderr)

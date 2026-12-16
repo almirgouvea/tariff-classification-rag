@@ -55,6 +55,7 @@ from tariff_classifier.evaluation.scoring import (
     compare,
     score,
 )
+from tariff_classifier.rag.models import DEFAULT_MODEL, MODELS
 from tariff_classifier.retrieval.hybrid import FUSION_DEPTH, RRF_K
 from tariff_classifier.retrieval.rerank import RERANK_CANDIDATES, RERANK_MODELS
 from tariff_classifier.retrieval.search import DEFAULT_SEARCH, VARIANTS, SearchSpec
@@ -179,6 +180,8 @@ def _run(
         raise _Refused("rag-agent uses the chosen search: no --search, --rerank or --sources")
     if args.classifier != "rag-vector" and (args.search or args.rerank):
         raise _Refused("--search and --rerank only apply to rag-vector")
+    if args.classifier != "rag-vector" and args.model is not None:
+        raise _Refused("--model only applies to rag-vector")
     previous: RunInfo | None = None
     if args.resume:
         _, previous = _load_run(runs, args.resume)
@@ -217,6 +220,7 @@ def _run(
         collection=args.collection,
         sources=args.sources,
         search=_search_spec(args),
+        model=args.model or DEFAULT_MODEL,
     )
     classifier = classifiers[args.classifier](context)
     try:
@@ -562,6 +566,12 @@ def main(
     run.add_argument("--collection", help="rag-vector and rag-api: the collection to search")
     run.add_argument("--sources", choices=["all", "rulings"], default="all", help="rag-vector only")
     _add_search_flags(run)
+    run.add_argument(
+        "--model",
+        choices=list(MODELS),
+        default=None,
+        help=f"rag-vector only; default {DEFAULT_MODEL}",
+    )
     report = commands.add_parser("report", help="recompute and show the metrics of a run")
     report.add_argument("run_id")
     pair = commands.add_parser("compare", help="compare two runs case by case")
