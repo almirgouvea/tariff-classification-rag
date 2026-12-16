@@ -43,6 +43,7 @@ from tariff_classifier.ingestion.manifest import (
     inputs_sha256,
     write_manifest,
 )
+from tariff_classifier.ingestion.refetch import refetch_index_rulings
 from tariff_classifier.ingestion.store import (
     READER_ROLE,
     CollectionInfo,
@@ -52,6 +53,7 @@ from tariff_classifier.ingestion.store import (
     searchable_counts,
 )
 from tariff_classifier.sources.cross import RulingStore
+from tariff_classifier.sources.http import FetchError, PoliteClient
 
 CHUNKINGS = ("sections", "windows")
 SAMPLE_SIZE = 20
@@ -128,6 +130,10 @@ def _parser() -> argparse.ArgumentParser:
         "create-reader", help="create or update the read-only role the service connects with"
     )
     reader.add_argument("--yes", action="store_true", help="do not ask before writing")
+    refetch = commands.add_parser(
+        "fetch-rulings", help="fetch the indexed rulings listed in the manifest (CROSS, 1 req/s)"
+    )
+    refetch.add_argument("--into", type=Path, help="ruling cache (default: data/raw/cross)")
     return parser
 
 
@@ -188,6 +194,32 @@ def _apply_schema(
         return 1
     for collection, (searchable, total) in counts.items():
         print(f"{collection}: {searchable}/{total} chunks searchable by text")
+    return 0
+
+
+def _fetch_rulings(
+    args: argparse.Namespace,
+    *,
+    data_dir: Path,
+    evals_dir: Path,
+    client_factory: Callable[[], PoliteClient],
+    now: Callable[[], datetime],
+) -> int:
+    rows = read_manifest(data_dir / "manifest" / "rulings.csv")
+    excluded = read_exclusions(evals_dir / "index_exclusions.csv")
+    store = RulingStore(args.into or data_dir / "raw" / "cross")
+    with client_factory() as client:
+        try:
+            report = refetch_index_rulings(client, store, rows, excluded, now=now)
+        except FetchError as error:
+            print(f"error: {error} (run again to resume)", file=sys.stderr)
+            return 1
+    print(
+        f"fetched {report.fetched}, cached {report.cached}, not found {report.not_found}, "
+        f"metadata differs {len(report.differs)}"
+    )
+    if report.differs:
+        print("differs from the committed manifest: " + ", ".join(report.differs))
     return 0
 
 
@@ -341,9 +373,18 @@ def main(
     clock: Callable[[], float] = time.monotonic,
     migrate: Callable[[str], dict[str, tuple[int, int]]] = migrate_database,
     create_reader: Callable[[str, SecretStr], int] = create_reader_on_database,
+    client_factory: Callable[[], PoliteClient] = PoliteClient,
 ) -> int:
     args = _parser().parse_args(argv)
     try:
+        if args.command == "fetch-rulings":
+            return _fetch_rulings(
+                args,
+                data_dir=data_dir,
+                evals_dir=evals_dir,
+                client_factory=client_factory,
+                now=now,
+            )
         if args.command == "create-reader":
             return _create_reader(
                 args, load_settings=load_settings, create_reader=create_reader, confirm=confirm

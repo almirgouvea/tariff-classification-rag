@@ -4,7 +4,12 @@ from pathlib import Path
 import pytest
 
 from tariff_classifier.domain.models import HTSCode
-from tariff_classifier.ingestion.corpus import DocumentDraft, build_corpus, read_exclusions
+from tariff_classifier.ingestion.corpus import (
+    DocumentDraft,
+    build_corpus,
+    index_candidates,
+    read_exclusions,
+)
 from tariff_classifier.ingestion.hts_lines import HtsLine
 from tests.unit.ingestion.letters import letter
 
@@ -175,3 +180,20 @@ def test_read_exclusions(tmp_path: Path) -> None:
     assert read_exclusions(path) == frozenset({"N1", "N2"})
     with pytest.raises(FileNotFoundError):
         read_exclusions(tmp_path / "missing.csv")
+
+
+def test_index_candidates_match_select() -> None:
+    rows = [
+        row("N1"),
+        row("N2"),
+        row("N3", revokes="N2"),
+        row("N4", modifies="N8;N2"),
+        row("N5", kept="false"),
+        row("N6", revoked_by="N9"),
+        row("N7", operationally_revoked="true"),
+        row("N8"),
+    ]
+    excluded = frozenset({"N2"})
+    numbers = ["N1", "N2", "N3", "N4", "N5", "N6", "N7", "N8"]
+    corpus = build_corpus(rows, excluded, texts_for(*numbers), [])
+    assert index_candidates(rows, excluded) == ruling_refs(corpus.documents) == ["N1", "N8"]
