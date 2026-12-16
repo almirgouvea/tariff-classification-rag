@@ -77,6 +77,15 @@ wheels = [
 ]
 
 [[package]]
+name = "annotated-doc"
+version = "0.0.7"
+source = { registry = "https://pypi.org/simple" }
+sdist = { url = "https://files.pythonhosted.org/packages/0b/7d/bdbf3062e5dae31da8b3de1e3269110beb93d268df4a7f6d22b167c6cee0/annotated_doc-0.0.7.tar.gz", hash = "sha256:0a30ef8f5322a4173720ae6712dc9a5e58f5a19868f3f167b4b5778db066c2b5", size = 10764, upload-time = "2026-11-18T11:06:55.181Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/5e/b1/9530d6bee606979d54501adcc767d958a38929827f11a524b0d93429d2ad/annotated_doc-0.0.7-py3-none-any.whl", hash = "sha256:6bc31bbbec6dfaaedc1676dbc11dbda96fe22a2b5c400e9ebad113fec44a9dc6", size = 5286, upload-time = "2026-11-18T11:06:54.096Z" },
+]
+
+[[package]]
 name = "annotated-types"
 version = "0.8.0"
 source = { registry = "https://pypi.org/simple" }
@@ -268,6 +277,24 @@ source = { registry = "https://pypi.org/simple" }
 sdist = { url = "https://files.pythonhosted.org/packages/e0/4d/f332313098c1de1b2d2ff91cf2674415cc7cddab2ca1b01ae29774bd5fdf/docstring_parser-0.18.0.tar.gz", hash = "sha256:292510982205c12b1248696f44959db3cdd1740237a968ea1e2e7a900eeb2015", size = 29341, upload-time = "2026-04-14T04:09:19.867Z" }
 wheels = [
     { url = "https://files.pythonhosted.org/packages/a7/5f/ed01f9a3cdffbd5a008556fc7b2a08ddb1cc6ace7effa7340604b1d16699/docstring_parser-0.18.0-py3-none-any.whl", hash = "sha256:b3fcbed555c47d8479be0796ef7e19c2670d428d72e96da63f3a40122860374b", size = 22484, upload-time = "2026-04-14T04:09:18.638Z" },
+]
+
+[[package]]
+name = "fastapi"
+version = "0.168.1"
+source = { registry = "https://pypi.org/simple" }
+dependencies = [
+    { name = "annotated-doc" },
+    { name = "anyio" },
+    { name = "opentelemetry-api" },
+    { name = "pydantic" },
+    { name = "starlette" },
+    { name = "typing-extensions" },
+    { name = "typing-inspection" },
+]
+sdist = { url = "https://files.pythonhosted.org/packages/de/dd/09a609d780b34e6d4350036f00422574139c3f242bba8436affae96d3f87/fastapi-0.168.1.tar.gz", hash = "sha256:d1fb01eb0cd91bb28f9363dd7b5f836e51d38df9d03361fe936d968354cb3d28", size = 567140, upload-time = "2026-12-14T18:08:47.448Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/f9/3a/6a75da06cb28e7e59588d6b856e5456b08a7cebf0e6009a7283b52e8e04d/fastapi-0.168.1-py3-none-any.whl", hash = "sha256:8d1c9698383b146ec270dbe27d117371d899e0976f703e2b4c404eadc0308e3e", size = 164335, upload-time = "2026-12-14T18:08:46.096Z" },
 ]
 
 [[package]]
@@ -993,6 +1020,9 @@ wheels = [
 binary = [
     { name = "psycopg-binary", marker = "implementation_name != 'pypy'" },
 ]
+pool = [
+    { name = "psycopg-pool" },
+]
 
 [[package]]
 name = "psycopg-binary"
@@ -1010,6 +1040,18 @@ wheels = [
     { url = "https://files.pythonhosted.org/packages/50/bb/4482876d230fa2c330e28d22a135babad7a0f9b3446b54a153a9ffaf25b5/psycopg_binary-3.3.9-cp313-cp313-musllinux_1_2_riscv64.whl", hash = "sha256:eb74f5299501f83f3ad7b8e99405ca451b77c74d65767bac7f46d22c4e9411ae", size = 3309862, upload-time = "2026-11-12T09:01:52.208Z" },
     { url = "https://files.pythonhosted.org/packages/4c/1b/f49175ca5bef792c4e3820690b8e81cdf7699f3eee3a7f388c434c04b808/psycopg_binary-3.3.9-cp313-cp313-musllinux_1_2_x86_64.whl", hash = "sha256:14666a85aa330058929e4abedd940f754f0e5589efae6366d95c513288856fb5", size = 3621566, upload-time = "2026-11-12T09:01:56.531Z" },
     { url = "https://files.pythonhosted.org/packages/9e/97/06d96b1e9c1b2369cd9d7ada4c70f0649df7c542b8c5da5bb01bacf05eaf/psycopg_binary-3.3.9-cp313-cp313-win_amd64.whl", hash = "sha256:417c3fe0ac2079a82a8c72ba214a65c66c22036a5d2d8c24c77c5708a58938b9", size = 2907276, upload-time = "2026-11-12T09:02:01.257Z" },
+]
+
+[[package]]
+name = "psycopg-pool"
+version = "3.3.4"
+source = { registry = "https://pypi.org/simple" }
+dependencies = [
+    { name = "typing-extensions" },
+]
+sdist = { url = "https://files.pythonhosted.org/packages/ec/f4/bc762708d6dafd1038b15bd4c933cfa4ed9074af3fae9c79991db4858856/psycopg_pool-3.3.4.tar.gz", hash = "sha256:ef1db57fb80c10f7a9bd378fc076a528daf16c1bc6175ca2dedf938ccf05b01f", size = 33892, upload-time = "2026-12-08T10:27:08.997Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/f5/e4/1f7849571176e45c606c1ee06d9a47963a21ec32bf6e1d9e1bbddcb2fc29/psycopg_pool-3.3.4-py3-none-any.whl", hash = "sha256:be97c68ac0bf7c9eb95cd9640a5844e0eff3c5151df8805894d8873f30a8cecd", size = 42507, upload-time = "2026-12-08T10:27:04.944Z" },
 ]
 
 [[package]]
@@ -1185,19 +1227,35 @@ wheels = [
 ]
 
 [[package]]
+name = "starlette"
+version = "1.10.0"
+source = { registry = "https://pypi.org/simple" }
+dependencies = [
+    { name = "anyio" },
+]
+sdist = { url = "https://files.pythonhosted.org/packages/48/bb/3d8757f21e9a53d9035c9eb039a777047139a16bfdbedfc7a58241c3d914/starlette-1.10.0.tar.gz", hash = "sha256:b8399098d4c1e3522734f7235dc79b1fc967f96cf139c81e0fa30479e0685f9b", size = 2734356, upload-time = "2026-10-24T15:04:12.342Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/88/2e/947cfe02def9371c07cd5bf5b6b61c829e9aecb9904db02a66cfafbc1eec/starlette-1.10.0-py3-none-any.whl", hash = "sha256:478c0ab3b4ced6e82719849c118fa406f0278a3499c1a898cd15cd31bdc38ce4", size = 80571, upload-time = "2026-10-24T15:04:10.371Z" },
+]
+
+[[package]]
 name = "tariff-classifier"
 version = "0.1.0"
 source = { editable = "." }
 dependencies = [
+    { name = "anthropic" },
+    { name = "fastapi" },
     { name = "httpx" },
     { name = "langchain-anthropic" },
     { name = "langchain-core" },
     { name = "langchain-nvidia-ai-endpoints" },
     { name = "langchain-voyageai" },
     { name = "langfuse" },
-    { name = "psycopg", extra = ["binary"] },
+    { name = "psycopg", extra = ["binary", "pool"] },
     { name = "pydantic" },
     { name = "pydantic-settings" },
+    { name = "uvicorn" },
+    { name = "voyageai" },
 ]
 
 [package.dev-dependencies]
@@ -1209,15 +1267,19 @@ dev = [
 
 [package.metadata]
 requires-dist = [
+    { name = "anthropic", specifier = ">=2.18.0" },
+    { name = "fastapi", specifier = ">=0.168.1" },
     { name = "httpx", specifier = ">=0.27" },
     { name = "langchain-anthropic", specifier = ">=1.5.3" },
     { name = "langchain-core", specifier = ">=1" },
     { name = "langchain-nvidia-ai-endpoints", specifier = ">=1.5.0" },
     { name = "langchain-voyageai", specifier = ">=0.4.1" },
     { name = "langfuse", specifier = ">=5.3.0" },
-    { name = "psycopg", extras = ["binary"], specifier = ">=3.2" },
+    { name = "psycopg", extras = ["binary", "pool"], specifier = ">=3.2" },
     { name = "pydantic", specifier = ">=2" },
     { name = "pydantic-settings", specifier = ">=2" },
+    { name = "uvicorn", specifier = ">=0.57.0" },
+    { name = "voyageai", specifier = ">=0.6.1" },
 ]
 
 [package.metadata.requires-dev]
@@ -1347,6 +1409,19 @@ wheels = [
     { url = "https://files.pythonhosted.org/packages/5b/68/4799cc92763294b685e951669d2594dfcad8bd8ff45d3280c9836c0550e5/uuid_utils-0.20.0-cp310-abi3-win32.whl", hash = "sha256:92e9b04017f943003b35aeffecd7b3212471b14f6543aa172569419671d5d059", size = 180994, upload-time = "2026-11-27T20:26:01.596Z" },
     { url = "https://files.pythonhosted.org/packages/c4/f5/d889436bc7e1bf840fbcfbd5dc9eb654733f5cc147b138cd57d576742247/uuid_utils-0.20.0-cp310-abi3-win_amd64.whl", hash = "sha256:a9b5b90d2e07e18272d94f416c49b5fdc6fef52d9f1cab52605dc4dac2f3e749", size = 185890, upload-time = "2026-11-27T20:26:02.892Z" },
     { url = "https://files.pythonhosted.org/packages/42/f1/169b65408e6cda509b6b76bfd702a0499645cf6af9d8464f23763f4091a1/uuid_utils-0.20.0-cp310-abi3-win_arm64.whl", hash = "sha256:1a707355b3eeb0c9d8296b8799ad1539dfdeff2046af4b755f16bfc9122383c7", size = 183505, upload-time = "2026-11-27T20:26:04.547Z" },
+]
+
+[[package]]
+name = "uvicorn"
+version = "0.57.0"
+source = { registry = "https://pypi.org/simple" }
+dependencies = [
+    { name = "click" },
+    { name = "h11" },
+]
+sdist = { url = "https://files.pythonhosted.org/packages/5d/3c/8c3871968aa2fd6ecbc8c446ac285bff7f370ffa2c7d0d83c92ef822e6d7/uvicorn-0.57.0.tar.gz", hash = "sha256:f5e31b22f98a13f276241bfc971f639e6fc97b7e34019d9056f99e9eeac3f276", size = 118937, upload-time = "2026-12-14T12:57:29.15Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/52/10/be7ba43079ce8f0d73c4b33a084dcec26e8d99b1ca898158ccbf033e70fd/uvicorn-0.57.0-py3-none-any.whl", hash = "sha256:b43db6f4fd31710c256e4f026f06c04a3a299e41941894a5ceba3b96c137e374", size = 89545, upload-time = "2026-12-14T12:57:27.763Z" },
 ]
 
 [[package]]

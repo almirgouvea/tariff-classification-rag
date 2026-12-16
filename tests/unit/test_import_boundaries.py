@@ -20,10 +20,7 @@ OFFLINE = ("tariff_classifier.evalset", "tariff_classifier.ingestion", "tariff_c
         "tariff_classifier.embeddings",
         "tariff_classifier.hts_table",
         "tariff_classifier.assembly",
-        pytest.param(
-            "tariff_classifier.api.app",
-            marks=pytest.mark.xfail(strict=True, reason="created in task 5"),
-        ),
+        "tariff_classifier.api.app",
     ],
 )
 def test_query_time_modules_do_not_load_offline_packages(module: str) -> None:
@@ -42,10 +39,7 @@ def test_query_time_modules_do_not_load_offline_packages(module: str) -> None:
     "module",
     [
         "tariff_classifier.assembly",
-        pytest.param(
-            "tariff_classifier.api.app",
-            marks=pytest.mark.xfail(strict=True, reason="created in task 5"),
-        ),
+        "tariff_classifier.api.app",
     ],
 )
 def test_service_modules_do_not_load_evaluation(module: str) -> None:
