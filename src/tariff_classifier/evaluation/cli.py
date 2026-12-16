@@ -161,15 +161,17 @@ def _run(
     runs = evals_dir / "runs"
     if args.classifier not in classifiers:
         raise _Refused(f"unknown classifier {args.classifier}; known: {', '.join(classifiers)}")
-    searching = args.classifier in {"rag-vector", "rag-api"}
+    searching = args.classifier in {"rag-vector", "rag-api", "rag-agent"}
     if searching and args.collection is None:
         raise _Refused(f"{args.classifier} needs --collection")
     if not searching and args.collection is not None:
-        raise _Refused("--collection only applies to rag-vector and rag-api")
+        raise _Refused("--collection only applies to rag-vector, rag-api and rag-agent")
     if args.classifier == "rag-api" and (args.search or args.rerank or args.sources != "all"):
         raise _Refused(
             "rag-api serves the chosen configuration: no --search, --rerank or --sources"
         )
+    if args.classifier == "rag-agent" and (args.search or args.rerank or args.sources != "all"):
+        raise _Refused("rag-agent uses the chosen search: no --search, --rerank or --sources")
     if args.classifier != "rag-vector" and (args.search or args.rerank):
         raise _Refused("--search and --rerank only apply to rag-vector")
     previous: RunInfo | None = None

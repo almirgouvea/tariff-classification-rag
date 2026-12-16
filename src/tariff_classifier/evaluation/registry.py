@@ -13,6 +13,7 @@ from typing import Literal, Protocol
 
 import psycopg
 from fastapi.testclient import TestClient
+from langchain_core.language_models import BaseChatModel
 from langchain_core.retrievers import BaseRetriever
 from pydantic import SecretStr, ValidationError
 from pydantic_settings import BaseSettings
@@ -40,6 +41,7 @@ from tariff_classifier.rag.llm_only import (
     TIMEOUT_S,
     LlmOnlyClassifier,
     StructuredModel,
+    build_chat_model,
     build_structured_model,
 )
 from tariff_classifier.rag.pricing import PRICES
@@ -51,10 +53,12 @@ from tariff_classifier.retrieval.search import (
     SearchSpec,
 )
 from tariff_classifier.retrieval.vector import (
+    RulingReader,
     Sources,
     StoredCollection,
     connect_readonly,
     read_collection,
+    ruling_reader,
 )
 
 
@@ -68,7 +72,7 @@ class FactoryContext:
     index_exclusions: frozenset[str]
     run_id: str
     set_name: Literal["dev", "test"]
-    collection: str | None = None  # rag-vector only
+    collection: str | None = None  # rag-vector, rag-api and rag-agent
     sources: Sources = "all"
     search: SearchSpec = DEFAULT_SEARCH  # rag-vector only
 
@@ -242,6 +246,52 @@ def make_rag_vector(
     return factory
 
 
+def open_ruling_reader(
+    collection: str, load_settings: Callable[[], Settings] = Settings
+) -> RulingReader:
+    """Reads one ruling's chunks from `collection` on a read-only connection per call."""
+    settings = _load_settings(load_settings)
+    url = settings.database_url
+    return ruling_reader(lambda: connect_readonly(url), collection)
+
+
+def make_rag_agent(
+    load_settings: Callable[[], Settings] = Settings,
+    build_chat: Callable[[SecretStr], BaseChatModel] = build_chat_model,
+    open_retriever: OpenRetriever = open_retriever,
+    open_ruling_reader: Callable[[str], RulingReader] = open_ruling_reader,
+) -> Factory:
+    """The tool-using agent (stage 9) over the chosen search: vector, all sources, k = 8."""
+
+    def factory(context: FactoryContext) -> Classifier:
+        if context.collection is None:
+            raise RunError("rag-agent needs --collection")
+        settings = _load_settings(load_settings)
+        if settings.anthropic_api_key is None:
+            raise RunError("ANTHROPIC_API_KEY is not set: add it to .env")
+        try:
+            hts = load_hts(context.data_dir)
+        except ConfigurationError as error:
+            raise RunError(str(error)) from None
+        retriever, stored, spec = open_retriever(context.collection, "all", K_PROMPT)
+        assembled = assembly.make_agent_classifier(
+            settings,
+            retriever,
+            open_ruling_reader(context.collection),
+            stored,
+            spec,
+            hts,
+            session_id=context.run_id,
+            tags=["rag-agent", context.set_name, context.collection],
+            build_chat=build_chat,
+        )
+        if assembled.tracing is None:
+            print("Langfuse keys not set: running without traces", file=sys.stderr)
+        return Classifier(assembled.classifier, assembled.config, assembled.close)
+
+    return factory
+
+
 def _load_service(settings: ServiceSettings, data_dir: Path) -> Service:
     return load_service(settings, data_dir, rate_limit=False)
 
@@ -297,4 +347,5 @@ CLASSIFIERS: dict[str, Factory] = {
     "llm-only": make_llm_only(),
     "rag-vector": make_rag_vector(),
     "rag-api": make_rag_api(),
+    "rag-agent": make_rag_agent(),
 }

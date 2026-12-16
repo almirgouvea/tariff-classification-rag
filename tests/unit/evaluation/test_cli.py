@@ -517,7 +517,9 @@ def test_collection_is_refused_for_other_classifiers(
     evals: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
     assert run(evals, "run", "--classifier", "perfect", "--collection", "windows__fake") == 1
-    assert "--collection only applies to rag-vector and rag-api" in capsys.readouterr().err
+    assert (
+        "--collection only applies to rag-vector, rag-api and rag-agent" in capsys.readouterr().err
+    )
 
 
 def test_resume_refuses_a_rebuilt_collection(
@@ -783,6 +785,26 @@ def test_rag_api_refuses_search_flags(
     assert run(evals, *argv, classifiers=classifiers) == 1
     err = capsys.readouterr().err
     assert "rag-api serves the chosen configuration: no --search, --rerank or --sources" in err
+
+
+@pytest.mark.parametrize(
+    "flags", [("--search", "hybrid"), ("--rerank", "voyage"), ("--sources", "rulings")]
+)
+def test_cli_refuses_search_flags_for_rag_agent(
+    evals: Path, capsys: pytest.CaptureFixture[str], flags: tuple[str, str]
+) -> None:
+    classifiers = {"rag-agent": _perfect()}
+    argv = ("run", "--classifier", "rag-agent", "--collection", "c", *flags)
+    assert run(evals, *argv, classifiers=classifiers) == 1
+    err = capsys.readouterr().err
+    assert "rag-agent uses the chosen search: no --search, --rerank or --sources" in err
+    assert not (evals / "runs").exists()
+
+
+def test_rag_agent_needs_a_collection(evals: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    classifiers = {"rag-agent": _perfect()}
+    assert run(evals, "run", "--classifier", "rag-agent", classifiers=classifiers) == 1
+    assert "rag-agent needs --collection" in capsys.readouterr().err
 
 
 BOTH_HIT = {"N1": [_hit("8504.40.9580")], "N2": [_hit("8518.30.2000")]}
