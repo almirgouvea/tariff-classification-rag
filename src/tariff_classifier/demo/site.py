@@ -163,7 +163,9 @@ body {
   font: 1.0625rem/1.6 Charter, "Bitstream Charter", "Sitka Text", Cambria, Georgia, serif;
 }
 main, header, footer { max-width: 68rem; margin: 0 auto; padding: 0 1.25rem; }
-header { padding-top: 3rem; padding-bottom: 1.5rem; border-bottom: 2px solid var(--form-blue); }
+header { padding-top: 3rem; }
+header::after { content: ""; display: block; margin-top: 1.5rem;
+  border-bottom: 2px solid var(--form-blue); }
 h1 { font-size: 2.25rem; line-height: 1.15; margin: 0 0 .75rem; color: var(--form-blue); }
 .lede { max-width: 42rem; margin: 0 0 .75rem; font-size: 1.1875rem; }
 .numbers { max-width: 46rem; margin: 0; color: var(--muted); }
@@ -180,7 +182,7 @@ a:focus-visible { outline: 3px solid var(--form-blue); outline-offset: 2px; }
   font-variant-numeric: tabular-nums; letter-spacing: .02em; color: var(--form-blue); }
 .code b { font-weight: 700; }
 .verdict { color: var(--match); font-weight: 600; }
-.abstain { color: var(--abstain); font-weight: 700; font-size: 1.125rem; }
+.abstain { color: var(--abstain); font-weight: 700; }
 .meta, .quiet { color: var(--muted); font-size: .9375rem; }
 .detail { background: #fff; border: 1px solid var(--rule); padding: 1.5rem 1.5rem 1rem;
   margin-bottom: 1.5rem; scroll-margin-top: 1rem; }
@@ -241,6 +243,8 @@ def build_page(recording: Recording, numbers: Headline) -> str:
         f"{_e(date)} from commit {_e(recording.commit[:7])}, each shown next to CBP's own "
         f"ruling. The system is right {_pct(numbers.accuracy_6)} of the time at 6 digits; "
         f'every answer, right or wrong, is in the <a href="{_e(RESULTS_URL)}">results</a>.</p>'
+        "<p>Ruling passages are quoted as indexed: the requester's name is replaced with "
+        "[requester].</p>"
         "<p>Not legal advice. Not affiliated with US Customs and Border Protection.</p>\n"
         "</footer>\n</body>\n</html>\n"
     )

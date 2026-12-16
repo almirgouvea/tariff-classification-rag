@@ -133,3 +133,7 @@ def test_cbp_answer_shown() -> None:
     html = page()
     assert 'href="https://rulings.cbp.gov/ruling/N353131"' in html
     assert "8544.49.3080" in html and "Same code as CBP" in html
+
+
+def test_footer_explains_the_redaction_marker() -> None:
+    assert "[requester]" in page()
