@@ -17,6 +17,9 @@ htmlcov/
 .env
 .mcp.json
 
+# The demo page, built by CI from demo/answers.json
+site/
+
 # Raw downloaded data (stage 1 records sources and dates separately)
 data/raw/
 

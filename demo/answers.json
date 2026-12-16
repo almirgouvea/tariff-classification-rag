@@ -1,0 +1,290 @@
+{
+  "recorded_at": "2026-12-16T20:07:01.559777Z",
+  "commit": "2b0c05c3b2cd57435cabd3b0bf8798ea4577f888",
+  "config": {
+    "model": "claude-haiku-5-5",
+    "effort": "medium",
+    "max_tokens": "4096",
+    "structured_output": "json_schema",
+    "prompt_sha256": "37a4d30f75f3",
+    "hts_sha256": "f1451cfe71d2",
+    "price_input_per_mtok": "0.1",
+    "price_output_per_mtok": "0.5",
+    "collection": "sections__voyage-4-large",
+    "collection_inputs_sha256": "d0b7c9c71618f01266df27c47e41a56268faaf82b6816b6497654c869a6b81c4",
+    "collection_built_at": "2026-12-15T19:35:24.597061+00:00",
+    "embedding_model": "voyage-4-large",
+    "query_price_per_mtok": "0.12",
+    "k": "8",
+    "sources": "all",
+    "timeout_s": "30.0",
+    "max_retries": "2",
+    "embedding_timeout_s": "30.0"
+  },
+  "answers": [
+    {
+      "id": "N359659",
+      "title": "Lithium polymer battery cell",
+      "description": "The merchandise under consideration is identified as a rechargeable lithium polymer battery, part number ICP241019, and is described as an ultra-thin, rectangular pouch cell with lead wires. It measures approximately 18.5 millimeters in length, 11.2 millimeters in width, and 2.4 millimeters in thickness. In the United States, the battery will be incorporated into a glucose sensor transmitter, which is a component of a glucose monitoring system. The function of the glucose sensor transmitter is to gather data, such as voltages, electrochemical impedance, and other readings, which are then transmitted to a display device. The battery powers the transmitter and has a nominal voltage of 3.7 VDC and a nominal capacity of 25 mAh.",
+      "expected_code": "8507.60.0090",
+      "kind": "in_scope",
+      "answer": {
+        "code": "8507.60.0090",
+        "abstained": false,
+        "abstain_reason": null,
+        "hts": {
+          "description": "Electric storage batteries, including separators therefor, whether or not rectangular (including square); parts thereof: > Lithium-ion batteries > Other: > Other",
+          "general_rate": "3.4%"
+        },
+        "citations": [
+          {
+            "ruling": "N359078",
+            "url": "https://rulings.cbp.gov/ruling/N359078",
+            "passages": [
+              "Ruling N359078 (2026-03-03). Subject: The tariff classification of a lithium-ion battery from China. Section: description.\n\nThe merchandise under consideration is identified as a rechargeable lithium-ion battery, SKU number 806-00001-000.A2, for a noise canceling headset. It has a rectangular case with terminals, and measures approximately 33.7 millimeters in length, 6.1 millimeters in width, and 54.6 millimeters in height. The battery has a nominal voltage of 3.7 VDC, a nominal capacity of 1150 mAh, and a nominal energy of 4.3 Wh."
+            ]
+          }
+        ],
+        "cost_usd": 0.00076898,
+        "latency_ms": 10251
+      },
+      "matches": true
+    },
+    {
+      "id": "N359480",
+      "title": "Car security and remote start system",
+      "description": "The merchandise under consideration is the VIPER 5806V LED 2-Way Security + Remote Start System, which is imported as a set consisting of two remote control key fobs, harnesses, a control module, and a siren. The key fobs are wireless radio remote control devices that remotely control the arming/locking, disarming/unlocking, auxiliary/trunk, and remote start of a vehicle.",
+      "expected_code": "8526.92.5000",
+      "kind": "in_scope",
+      "answer": {
+        "code": "8526.92.5000",
+        "abstained": false,
+        "abstain_reason": null,
+        "hts": {
+          "description": "Radar apparatus, radio navigational aid apparatus and radio remote control apparatus: > Other: > Radio remote control apparatus: > Other",
+          "general_rate": "Free"
+        },
+        "citations": [
+          {
+            "ruling": "N359482",
+            "url": "https://rulings.cbp.gov/ruling/N359482",
+            "passages": [
+              "Ruling N359482 (2026-03-27). Subject: The tariff classification of radio remote control key fobs from Taiwan. Section: description.\n\nThe merchandise in question is the VIPER 3308V LCD 2-Way Security System, which is imported as a set consisting of two remote controls (key fobs), harnesses, a control module, and a siren. The remote control key fobs include a 2-Way LCD command-confirming transmitter and a 1-Way 4-button transmitter, controll ed via radio frequency (RF) up to a 1/4-mile range. The 2-Way LCD command-confirming transmitter is a radio remote control key fob with an LCD screen that provides visual confirmation of the system and control buttons for locking, unlocking, arming, disarming, auxiliary channel, and panic activation. The 1-Way 4-button transmitter is also a radio remote control key fob that contains control buttons for locking, unlocking, arming, disarming, an auxiliary channel, and panic activation. It is the opinion of this office that the remote control key fobs impart the essential character of the set.",
+              "Ruling N359482 (2026-03-27). Subject: The tariff classification of radio remote control key fobs from Taiwan. Section: holding.\n\nThe applicable subheading for the VIPER 3308V LCD 2-Way Security System will be 8526.92.5000, Harmonized Tariff Schedule of the United States (HTSUS), which provides for “Radar apparatus, radio navigational aid apparatus and radio remote control apparatus: Other: Radio remote control apparatus: Other.”"
+            ]
+          }
+        ],
+        "cost_usd": 0.0005486800000000001,
+        "latency_ms": 3004
+      },
+      "matches": true
+    },
+    {
+      "id": "N353131",
+      "title": "Local area network cables",
+      "description": "The merchandise under consideration is described as Local Area Network (LAN) Cables and identified by model numbers FTPCAT.5ECMR, FTPCAT.6CMR, and FTPCAT.6ACMR. You state that the subject cables are used for data communications in various industries and installations. The cables are constructed of four twisted pairs of 23 and 24 AWG, solid copper wire, each with insulation, and jacketed using PVC. The maximum voltage rating for the cables is 300 volts and we note that the cables are not fitted with connectors. The cables will be imported in reels of 1,000ft.",
+      "expected_code": "8544.49.3080",
+      "kind": "in_scope",
+      "answer": {
+        "code": "8544.49.3080",
+        "abstained": false,
+        "abstain_reason": null,
+        "hts": {
+          "description": "Insulated (including enameled or anodized) wire, cable (including coaxial cable) and other insulated electric conductors, whether or not fitted with connectors; optical fiber cables, made up of individually sheathed fibers, whether or not assembled with electric conductors or fitted with connectors: > Other electric conductors, for a voltage not exceeding 1,000 V: > Other: > Other: > Of copper > Other",
+          "general_rate": "5.3%"
+        },
+        "citations": [
+          {
+            "ruling": "N355321",
+            "url": "https://rulings.cbp.gov/ruling/N355321",
+            "passages": [
+              "Ruling N355321 (2025-11-20). Subject: The tariff classification of ethernet cables from Thailand. Section: description.\n\nThere are five items at issue with this request, which are all described as ethernet data transmission cables. The subject cables are individually identified by model numbers CAT5E, CAT6, CAT6A, CAT7, and CAT8. All cables are internally constructed of four twisted pairs of copper conductors within various levels of shielding and insulation, depending on the application (i.e. indoor/outdoor use). The cables are imported on reels to be cut to the desired length by the end user and are not terminated with any connectors. Based upon the information provided, the cables are rated at 300V. In use, the cables are used to transmit data and other information within various telecommunications installations.",
+              "Ruling N355321 (2025-11-20). Subject: The tariff classification of ethernet cables from Thailand. Section: holding.\n\nThe applicable subheading for the ethernet data cables, model numbers CAT5E, CAT6, CAT6A, CAT7, and CAT8, will be 8544.49.3080, HTSUS, which provides for “Insulated (including enameled or anodized) wire, cable (including coaxial cable) and other insulated electric conductors, whether or not fitted with connectors; optical fiber cables, made up of individually sheathed fibers, whether or not assembled with electric conductors or fitted with connectors: Other electrical conductors, for a voltage not exceeding 1,000V: Other: Other: Of copper: Other.”"
+            ]
+          },
+          {
+            "ruling": "N362750",
+            "url": "https://rulings.cbp.gov/ruling/N362750",
+            "passages": [
+              "Ruling N362750 (2026-07-09). Subject: The tariff classification of ethernet cables from Taiwan. Section: description.\n\nThe merchandise under consideration is identified as the Solid Plenum Cat6 cable with is described as a gigabit ethernet data cable which is commonly used for structured cabling projects such as vertical, horizontal, or backbone systems. The cable is internally constructed of 23 AWG copper wire insulated with FEP. Two color matched conductors are twisted together to form a pair, and four pairs are assembled to form a core. The core is jacked with a low smoke flame retardant PVC. The cables are imported on reels to be cut to the desired length by the end user and are not terminated with any connectors. The rated voltage of the cables is stated to be 48 volts. In use, the cables transmit data and other information within various installation scenarios.",
+              "Ruling N362750 (2026-07-09). Subject: The tariff classification of ethernet cables from Taiwan. Section: holding.\n\nThe applicable subheading for the Solid Plenum Cat6 cable , will be 8544.49.3080, HTSUS, which provides for “Insulated (including enameled or anodized) wire, cable (including coaxial cable) and other insulated electric conductors, whether or not fitted with connectors; optical fiber cables, made up of individually sheathed fibers, whether or not assembled with electric conductors or fitted with connectors: Other electrical conductors, for a voltage not exceeding 1,000V: Other: Other: Of copper: Other.”"
+            ]
+          }
+        ],
+        "cost_usd": 0.00059652,
+        "latency_ms": 3594
+      },
+      "matches": true
+    },
+    {
+      "id": "N366549",
+      "title": "Portable EV charging cable",
+      "description": "The merchandise under consideration is a portable electric vehicle charging cable assembly with an in-cable control box, Part Number 91686-XK720. The assembly consists of a detachable electrical plug assembly (in either the NEMA 5-15P or NEMA 14-50P style), the ICCB, a length of electrical cable attached to the ICCB at one end with a NACS connector at the other end. The NACS charging connector mates with the vehicle's charging port and provides power and control signals to the vehicle, while the detachable plug assemblies connect the ICCB to a standard household 120 VAC or 240 VAC outlet. The ICCB houses a single printed circuit board assembly (PCBA) which includes a power relay module, current-setting switch, and ground monitoring protection circuits, along with various electrical connectors and terminals. We note that the assembly is limited to supplying unconditioned AC power to the vehicle, with no power conversion or rectification occurring within the device, as it takes in 120 VAC or 240 VAC and distributes out 120 VAC or 240 VAC via the NACS charging connector.",
+      "expected_code": "8537.10.9170",
+      "kind": "in_scope",
+      "answer": {
+        "code": "8537.10.9170",
+        "abstained": false,
+        "abstain_reason": null,
+        "hts": {
+          "description": "Boards, panels, consoles, desks, cabinets and other bases, equipped with two or more apparatus of heading 8535 or 8536, for electric control or the distribution of electricity, including those incorporating instruments or apparatus of chapter 90, and numerical control apparatus, other than switching apparatus of heading 8517: > For a voltage not exceeding 1,000 V: > Other: > Other > Other: > Other",
+          "general_rate": "2.7%"
+        },
+        "citations": [
+          {
+            "ruling": "N346832",
+            "url": "https://rulings.cbp.gov/ruling/N346832",
+            "passages": [
+              "Ruling N346832 (2025-03-31). Subject: The tariff classification of an electric vehicle charging station from India. Section: description.\n\nThe merchandise under consideration is identified as the Electric Vehicle Supply Equipment (EVSE), which is described as a wall mountable enclosure having an input cable and a 25-foot output cable with an SAE connector. The EVSE incorporates two printed circuit board assemblies, labelled the LED Board and the Main Board, where the latter distributes electricity by opening and closing relay(s) for the purpose of charging the connected vehicle’s batteries. However, we note that the EVSE is limited to supplying unconditioned AC power to the vehicle and no power conversion occurs within the device as it takes in 240 VAC and distributes 240 VAC via the output cable. The EVSE is imported with a cradle/holster, mounting hardware, and a CleverKey ODB module.",
+              "Ruling N346832 (2025-03-31). Subject: The tariff classification of an electric vehicle charging station from India. Section: holding.\n\nThe applicable subheading for the Electric Vehicle Supply Equipment will be 8537.10.9170, HTSUS, which provides for “Boards, panels, consoles, desks, cabinets and other bases, equipped with two or more apparatus of 8535 or 8536, for electric control or the distribution of electricity…: For a collage not exceeding 1,000 V: Other: Other: Other.”",
+              "Ruling N346832 (2025-03-31). Subject: The tariff classification of an electric vehicle charging station from India. Section: analysis.\n\nIn your letter, you suggest the EVSE is properly classified under subheading 8504.40.9540, Harmonized Tariff Schedule of the United States (HTSUS). We disagree. Heading 8504 provides for electrical transformers, static converters, and inductors. As the subject EVSE does not convert or alter the input electricity to a converted output, subheading 8504.40.9540. HTSUS, is not appropriate."
+            ]
+          }
+        ],
+        "cost_usd": 0.00082012,
+        "latency_ms": 5804
+      },
+      "matches": true
+    },
+    {
+      "id": "N366028",
+      "title": "Solar metal roof panels",
+      "description": "The merchandise under consideration is described as a solar corrugated metal roof which is identified by model number AP-PVROOF-724. The solar roof panels consist of crystalline silicon solar cells laminated directly to the corrugated metal sheet with a junction box affixed with interconnection cables, designed to serve as a standalone roof or to be installed on top of an existing roof structure. The solar metal roof measures 86.61 x 20.40 inches with maximum power output of 175 Watts. We note that the subject solar roof panels are not imported with inverters, optimizers or any similar power managing devices.",
+      "expected_code": "8541.43.0010",
+      "kind": "in_scope",
+      "answer": {
+        "code": "8541.43.0010",
+        "abstained": false,
+        "abstain_reason": null,
+        "hts": {
+          "description": "Semiconductor devices (for example, diodes, transistors, semiconductor-based transducers); photosensitive semiconductor devices, including photovoltaic cells whether or not assembled in modules or made up into panels; light-emitting diodes (LED), whether or not assembled with other light-emitting diodes (LED); mounted piezo-electric crystals; parts thereof: > Photosensitive semiconductor devices, including photovoltaic cells whether or not assembled in modules or made up into panels; light-emitting diodes (LED): > Photovoltaic cells assembled in modules or made up into panels > Crystalline silicon photovoltaic cells of a kind described in statistical note 12 to this chapter",
+          "general_rate": "Free"
+        },
+        "citations": [
+          {
+            "ruling": "N359147",
+            "url": "https://rulings.cbp.gov/ruling/N359147",
+            "passages": [
+              "Ruling N359147 (2026-03-11). Subject: The tariff classification of solar roof tiles from China. Section: description.\n\nThe merchandise under consideration is described as the [requester] Solar Roof Tile identified by model name Solaris Heritage. The solar roof tile mimics slate roof tiles in appearance but generates electricity using the solar cells within the tile, while also providing weather protection for the roofs of commercial and residential buildings. The solar roof tile measures 28 x 20 inches which contains 7 half cut standard monocrystalline photovoltaic solar cells laminated between two layers of tempered glass. The tile also features a junction box with two cables affixed with MC4 connectors and a bypass diode. We note that the subject tiles are not imported with inverters, optimizers, or any similar power managing components.",
+              "Ruling N359147 (2026-03-11). Subject: The tariff classification of solar roof tiles from China. Section: holding.\n\nThe applicable subheading for the [requester] Solar Roof Tile, model name Solaris Heritage, will be 8541.43.0010, HTSUS, which provides for “Semiconductor devices (for example, diodes, transistors, semiconductor-based transducers); photosensitive semiconductor devices, including photovoltaic cells whether or not assembled in modules or made up into panels;…Photosensitive semiconductor devices, including photovoltaic cells whether or not assembled in modules or made up into panels; light-emitting diodes (LED): Photovoltaic cells assembled in modules or made up into panels: Crystalline silicon photovoltaic cells of a kind described in statistical note 12 to this chapter.”",
+              "Ruling N359147 (2026-03-11). Subject: The tariff classification of solar roof tiles from China. Section: analysis.\n\nIn your request, you suggest that the correct classification for the solar roof tile is under subheading 8541.43.0010, Harmonized Tariff Schedule of the United States (HTSUS). We agree."
+            ]
+          }
+        ],
+        "cost_usd": 0.00053928,
+        "latency_ms": 3486
+      },
+      "matches": true
+    },
+    {
+      "id": "N359977",
+      "title": "Cloud gateway for access control",
+      "description": "The item concerned is referred to as the Synergis Cloud Link G2, model SY-CLOUDLINK-G2. This item is a gateway device which functions as an add-on to an existing access control infrastructure. It allows cloud-based access and secured communications. Specifically, this device performs a data transmission/reception function within a network, while remaining independent of the access control system server. The function of this gateway device is to link existing on-premises hardware, like controllers, modules, and electronic locks, to the cloud, and provides authenticated communication between hardware and the cloud. This device can support up to 256 readers and electronic locks and monitor hundreds of zones and alarms. Th is gateway device is necessary for the transmission/reception of data, it is not a network security device, nor does it make routing or switching decisions.",
+      "expected_code": "8517.62.0090",
+      "kind": "in_scope",
+      "answer": {
+        "code": "8517.62.0090",
+        "abstained": false,
+        "abstain_reason": null,
+        "hts": {
+          "description": "Telephone sets, including smartphones and other telephones for cellular networks or for other wireless networks; other apparatus for the transmission or reception of voice, images or other data, including apparatus for communication in a wired or wireless network (such as a local or wide area network), other than transmission or reception apparatus of heading 8443, 8525, 8527 or 8528; parts thereof: > Other apparatus for transmission or reception of voice, images or other data, including apparatus for communication in a wired or wireless network (such as a local or wide area network): > Machines for the reception, conversion and transmission or regeneration of voice, images or other data, including switching and routing apparatus > Other",
+          "general_rate": "Free"
+        },
+        "citations": [
+          {
+            "ruling": "N363296",
+            "url": "https://rulings.cbp.gov/ruling/N363296",
+            "passages": [
+              "Ruling N363296 (2026-08-03). Subject: The tariff classification of a printed circuit board assembly from China. Section: description.\n\nThe merchandise under consideration is a printed circuit board assembly (PCBA), known as the Pulse 2.0 Logic Board. This PCBA is further described as the network communication subsystem of the Pulse 2.0 Industrial Energy Monitor. The Logic Board PCBA’s primary function is to receive digitized energy measurement data from a co-mounted Energy Board via an internal serial peripheral interface (SPI) bus, convert that data into MQTT-formatted JSON payloads over a TLS 1.3-secured TCP/IP stack, and transmit those payloads to [requester]'s cloud infrastructure via WiFi or a USB-connected Ethernet module."
+            ]
+          },
+          {
+            "ruling": "N361336",
+            "url": "https://rulings.cbp.gov/ruling/N361336",
+            "passages": [
+              "Ruling N361336 (2026-05-21). Subject: The tariff classification of a wireless hub from Lithuania. Section: description.\n\nThe item concerned is referred to as a KORE Wireless OmniHub, model CG100. This wireless transmissionspecifPhilips Respironics’ ventilators (e.g., Trilogy EVO and EV300 ventilators).hub is ically for use with hilips Respironics’ ventilators provide noninvasive (NIV) and invasive (IV) positive pressureThe Pventilation to adult, pediatric, and infant patients, who suffer with profound chronic respiratory insufficiencyand chronic respiratory failur Philips Respironics ventilators are used solely individuals withe. Theby chronic breathing problems. The OmniHub cannotbe used with other products due to design. specifically designed and adapted for its It is use with the Philips Respironics’ ventilators (e.g., Trilogy EV300 and EVO ventilators). heYou state that tOmniHub is an important accessory for these the generalventilators and is not used for any purpose by public. TheKORE Wireless OmniHub CG100 s a ellular communications gateway with integrated Bluetooth icClassic & BLE. It is intende for connected healthcare applications (RPM and chronic care monitoring)Id. t isin patient’s homes to wirelessly connect to installed Philips ventilators. It securely reads telemetryused a information from the ventilator on a periodic bsis and securely forwards that information to the Philipsahealthcare system (Care Orchestrator). The network connection etween the OmniHub and Philips ventilators bis Bluetooth, and the networ connection between the OmniHub and Philips healthcare systems is viakLTE/cellular networks."
+            ]
+          }
+        ],
+        "cost_usd": 0.00096014,
+        "latency_ms": 3896
+      },
+      "matches": true
+    },
+    {
+      "id": "N363923",
+      "title": "Tactile audio wristband",
+      "description": "The merchandise under consideration is identified as the BassBand, which is further described as a tactileaudio device. The subject device consists of a microphone, internal audio processing circuitry, as well as ahaptic vibration motor enclosed within a plastic housing and attached to a wristband. The microphone isdesigned to detect ambient sound within the area. The sound is then converted, via the internal circuitry, intoa physical vibration felt by the user.",
+      "expected_code": "8543.70.9860",
+      "kind": "in_scope",
+      "answer": {
+        "code": "8543.70.9860",
+        "abstained": false,
+        "abstain_reason": null,
+        "hts": {
+          "description": "Electrical machines and apparatus, having individual functions, not specified or included elsewhere in this chapter; parts thereof: > Other machines and apparatus: > Other: > Other: > Other > Other",
+          "general_rate": "2.6%"
+        },
+        "citations": [
+          {
+            "ruling": "N366760",
+            "url": "https://rulings.cbp.gov/ruling/N366760",
+            "passages": [
+              "Ruling N366760 (2026-11-19). Subject: The tariff classification of an electronic sleep mask from China. Section: description.\n\nThe merchandise under consideration is identified as the [requester] Mask Pro, which is further described as an electronic sleep mask. The subject device is presented as a traditional sleep mask, with contoured, textile eye coverings and an adjustable head strap. Within the mask, there is a molded plastic housing that incorporates a printed circuit board assembly (PCBA). The PCBA is comprised of a Bluetooth module, infrared proximity sensors, accelerometer, and an RGD LED light module. Additionally, the mask incorporates a 3.5mm headphone jack. In use, the mask is meant to be worn on an individual’s face at night to cover the eyes. The infrared sensors register movements of the eyelids while the accelerometer detects head and body movement. When this movement is detected, the mask flashes colored light and, if headphones are plugged in, plays sleep sounds. These lights and sounds are meant to help the user induce a deeper sleep and allow the user to practice lucid dreaming."
+            ]
+          }
+        ],
+        "cost_usd": 0.00077404,
+        "latency_ms": 5583
+      },
+      "matches": true
+    },
+    {
+      "id": "N348174",
+      "title": "MIDI controller",
+      "description": "The merchandise under consideration, identified as the Midi Fighter Twister, is described as a Musical Instrument Digital Interface (MIDI) controller. The subject device is designed to provide precise, hands-on control over the digital audio workstations or music producing software. The controller is a compact device with 16 rotary encoders and each encoder knob is touch-sensitive and can be pressed like a button, allowing for three distinct functions per knob. Each knob also features RGB LED rings around it to provide visual feedback, displaying parameter values, levels, or status to enhance the real-time performance and reducing the need to look at the computer screen. In use, the device is connected to a computer via USB cable to send MIDI continuous controller messages to the computer in order to adjust the parameters related to music or sound effects such as volume, filters, EQ, reverb, and other audio effects in real-time. You state that the device itself is not capable of generating or mixing sounds and it does not convert analog signals to digital signals. The subject controller acts as a user interface when connected to a personal computer allowing the user to create, sample, and process music.",
+      "expected_code": "8543.70.9860",
+      "kind": "in_scope",
+      "answer": {
+        "code": "8543.70.9860",
+        "abstained": false,
+        "abstain_reason": null,
+        "hts": {
+          "description": "Electrical machines and apparatus, having individual functions, not specified or included elsewhere in this chapter; parts thereof: > Other machines and apparatus: > Other: > Other: > Other > Other",
+          "general_rate": "2.6%"
+        },
+        "citations": [
+          {
+            "ruling": "N349691",
+            "url": "https://rulings.cbp.gov/ruling/N349691",
+            "passages": [
+              "Ruling N349691 (2025-06-20). Subject: The tariff classification of music production devices from Malaysia. Section: description.\n\nThe first is identified as the Kontrol S-Series and further described as a keyboard controller. The subject device resembles a standard electric keyboard with up to 88 keys, dependent upon the version. The device also incorporates an LCD display, various rotary encoders, push buttons, touch pad, and wheel selectors. The keyboard also incorporates various inputs and outputs including USB-C, TRS effect pedal, and MIDI in/out. In use, the device is programmed to create music through the playing of the keys on the keyboard. Additionally, the user can add more sounds and music through the loaded software by selecting from preprogrammed sounds and effects through the various interactive controls. These effects include drum sounds, orchestral instruments, and synthesizers. Based upon the information provided, no additional input is needed in order to create music through the keyboard.",
+              "Ruling N349691 (2025-06-20). Subject: The tariff classification of music production devices from Malaysia. Section: analysis.\n\nIn your request, you suggest that the correct classification for the subject keyboard controller is subheading 8543.70, Harmonized Tariff Schedule of the United States (HTSUS). We disagree. In order for an item to be accurately classified under heading 8543, HTSUS, it must display a function that is not more appropriately classified elsewhere in the tariff. The subject device closely resembles a traditional musical keyboard and functions to create music through the interaction with the keys. As such, it is more akin to a musical instrument than an electrical device under the suggested heading. As such, classification under subheading 8543.70, HTSUS, is not applicable.\n\nThe second item at issue with this request is identified as the Maschine MK3 and described as a portable music production device. The subject device consists of a plastic and metal enclosure upon which is a color display, eight endless rotary dials, sixteen multicolored touch pads, a multidirectional input encoder, and sixteen backlit buttons. Additionally, there is an illuminated touch strip and multiple function keys as well as connectivity for a microphone, headphones, audio MIDI, USB interface, SD memory, and power. In use, the device is attached to a personal computer and interacts with the Maschine+ software allowing the user to produce, process, and mix a variety of musical sounds. Music can be created via the preprogrammed sounds within device or imported through microphone or other attached musical device. The third item at issue is identified as the Traktor Kontrol S2 and further described as a portable DJ controller. The device is comprised of two large, rotating jogwheels that resemble the turntables of a traditional DJ table without the ability to add or play a vinyl record. Additionally, the device incorporates multiple endless rotary encoders, multicolored touchpads, sliders, and backlit buttons. The device also incorporates input and outputs for a microphone, speakers, USB devices, and audio MIDI. In use, the device is used as a DJ board in live music and entertainment venues in order to sample, mix, synthesize and otherwise blend music and sound. The user can take the sounds and music from the various inputs and manipulate the speed and pitch, blend tracks together, and further manipulate the music through the various jogwheels, buttons, and sliders. The fourth item is identified as the Traktor Kontrol S3 and further described as a DJ controller. We note that the Kontrol S3 is presented as functioning identically to the S2 stated above. The primary difference between the two devices is that the S3 is larger and has the ability to connect more input and output devices. The final item is identified as the Maschine Mikro and further described as a portable music production device. This device consists of a plastic and metal enclosure and incorporates 16 multicolored lighted touchpads, a rotary dial, a smart strip, and various other buttons. On the back of the device, there are multiple input and outputs for connectivity for a microphone, headphones, audio MIDI, USB interface, SD memory, and power. The subject device is a smaller version of the MK3 listed above, which displays less features for producing and altering music through the attached personal computer. The subject device is more compact, thus allowing it to be a more portable version of the above referenced device. However, we note that the functions are virtually identical. In your request, you suggest that the correct classification for the above four devices is also subheading 8543.70, HTSUS. We agree.",
+              "Ruling N349691 (2025-06-20). Subject: The tariff classification of music production devices from Malaysia. Section: holding.\n\nThe applicable subheading for the Kontrol S-Series will be 9207.10.0075, HTSUS, which provides for “Musical instruments, the sound of which is produced, or must be amplified, electrically (for example, organs, guitars, accordions): Keyboard instruments, other than accordions: Other: With one keyboard: Valued $100 or over each”.\n\nThe applicable subheading for the Maschine MK3, Traktor Kontrol S2, Traktor Kontrol S3, and Maschine Mikro will be 8543.70.9860, HTSUS, which provides for “Electrical machines and apparatus, having individual functions, not specified or included elsewhere in this chapter; parts thereof: Other machines and apparatus: Other: Other: Other: Other.”"
+            ]
+          }
+        ],
+        "cost_usd": 0.00085942,
+        "latency_ms": 5048
+      },
+      "matches": true
+    },
+    {
+      "id": "N366155",
+      "title": "Pipe rack jack (outside chapter 85)",
+      "description": "The merchandise under consideration is referred to as a pipe rack jack and is described as a portable, manually operated mechanical jack for lifting pipes. It consists of a rigid rectangular aluminum body equipped with two clamping jaws that are used to attach the jack to a beam. Each end of the body features a threaded steel spindle that extends vertically, a spindle nut, and a stainless-steel V-shaped support. The pipe rack jack is used to lift a pipe in a pipe rack during inspections or when pipe supports require replacement or refurbishment. Once mounted to the beam, the operator manually turns the spindle nuts to extend the spindles. The pipe rack jack can lift a load of up to 5,500 pounds through a maximum distance of 18.5 inches. Its overall dimensions are 36 inches in length, 11 inches in width, and 4.5 inches in height.",
+      "expected_code": null,
+      "kind": "out_of_scope",
+      "answer": {
+        "code": null,
+        "abstained": true,
+        "abstain_reason": "out_of_scope",
+        "hts": null,
+        "citations": [],
+        "cost_usd": 0.0005619,
+        "latency_ms": 2459
+      },
+      "matches": true
+    }
+  ]
+}
