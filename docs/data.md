@@ -39,7 +39,7 @@ uv run python -m tariff_classifier.sources coverage         # rebuild the manife
 | Excluded: no chapter 85 code | 281 |
 | **Kept** | **368** |
 
-Kept rulings concentrate where imports of electronics do: 8543 (other electrical apparatus, 71), 8544 (cables, 49), 8518 (audio, 46), 8507 (batteries, 24), 8537 (control panels, 22), 8517 (communication devices, 21) and 8536 (connectors and switches, 20). Headings with fewer than 5 kept rulings are flagged in the [coverage report](../data/manifest/coverage.md); questions about them test abstention. Recent rulings rarely cite others within the date range, so almost every kept ruling came from the seeds. The corpus is larger than the 50–100 rulings first planned; which rulings go into the test set and the index is decided, with numbers, in stages 2 and 5.
+Kept rulings concentrate where imports of electronics do: 8543 (other electrical apparatus, 71), 8544 (cables, 49), 8518 (audio, 46), 8507 (batteries, 24), 8537 (control panels, 22), 8517 (communication devices, 21) and 8536 (connectors and switches, 20). Headings with fewer than 5 kept rulings are flagged in the [coverage report](../data/manifest/coverage.md); questions about them test abstention. Recent rulings rarely cite others within the date range, so almost every kept ruling came from the seeds. The corpus is larger than the 50–100 rulings first planned; which rulings go into the test set and the index is decided, with numbers, when the evaluation sets and the index are built.
 
 ## Evaluation sets
 
