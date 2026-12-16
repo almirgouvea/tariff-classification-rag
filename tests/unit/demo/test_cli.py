@@ -69,3 +69,22 @@ def test_one_failure_writes_nothing(tmp_path: Path) -> None:
     )
     assert rc == 1 and len(calls) == 2 and closed == [True]
     assert (tmp_path / "answers.json").read_bytes() == b"old answers\n"
+
+
+def test_build_without_answers_fails_cleanly(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    rc = main(["build"], demo_dir=tmp_path, site_dir=tmp_path / "site")
+    out, err = capsys.readouterr()
+    assert rc == 1 and out == "" and len(err.strip().splitlines()) == 1
+    assert err.startswith("error: cannot build the demo page (")
+    assert not (tmp_path / "site" / "index.html").exists()
+
+
+def test_build_writes_the_page(tmp_path: Path) -> None:
+    from tests.unit.demo.test_site import recording
+
+    (tmp_path / "answers.json").write_text(recording().model_dump_json(), encoding="utf-8")
+    rc = main(["build"], demo_dir=tmp_path, site_dir=tmp_path / "site")
+    assert rc == 0
+    assert "<!DOCTYPE html>" in (tmp_path / "site" / "index.html").read_text("utf-8")

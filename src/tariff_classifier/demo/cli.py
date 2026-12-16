@@ -9,6 +9,7 @@ Errors are one stderr line that names no value from the environment (rule 7).
 """
 
 import argparse
+import json
 import subprocess
 import sys
 from collections.abc import Callable, Sequence
@@ -20,7 +21,8 @@ from pydantic import ValidationError
 
 from tariff_classifier.api.service import load_service
 from tariff_classifier.config import ServiceSettings
-from tariff_classifier.demo.record import load_examples, record, write_recording
+from tariff_classifier.demo.record import Recording, load_examples, record, write_recording
+from tariff_classifier.demo.site import METRICS_PATH, build_page, headline
 from tariff_classifier.errors import ConfigurationError
 
 EXAMPLES_PATH = Path("demo/examples.json")
@@ -79,6 +81,28 @@ def _record(
     return 0
 
 
+def _build(demo_dir: Path, site_dir: Path, metrics_path: Path) -> int:
+    try:
+        recording = Recording.model_validate_json(
+            (demo_dir / "answers.json").read_text(encoding="utf-8")
+        )
+        numbers = headline(json.loads(metrics_path.read_text(encoding="utf-8")))
+        page = build_page(recording, numbers)
+    except (OSError, ValueError, KeyError, TypeError) as error:
+        print(
+            f"error: cannot build the demo page ({type(error).__name__}): run demo record "
+            "first or fix demo/answers.json",
+            file=sys.stderr,
+        )
+        return 1
+    site_dir.mkdir(parents=True, exist_ok=True)
+    out = site_dir / "index.html"
+    with out.open("w", encoding="utf-8", newline="\n") as handle:
+        handle.write(page)
+    print(f"wrote {out}")
+    return 0
+
+
 def main(
     argv: Sequence[str] | None = None,
     *,
@@ -86,6 +110,7 @@ def main(
     demo_dir: Path = Path("demo"),
     site_dir: Path = Path("site"),
     examples_path: Path = EXAMPLES_PATH,
+    metrics_path: Path = METRICS_PATH,
     load_settings: Callable[[], ServiceSettings] = ServiceSettings,
     load: Callable[..., Any] = load_service,
     now: Callable[[], datetime] = _utc_now,
@@ -94,8 +119,7 @@ def main(
 ) -> int:
     args = _parser().parse_args(argv)
     if args.command == "build":
-        print("not implemented", file=sys.stderr)
-        return 2
+        return _build(demo_dir, site_dir, metrics_path)
     try:
         return _record(
             args,
