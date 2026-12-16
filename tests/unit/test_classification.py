@@ -34,3 +34,9 @@ def test_abstain_reason_requires_no_code() -> None:
 def test_unknown_abstain_reason_is_rejected() -> None:
     with pytest.raises(ValidationError):
         Classification(code=None, abstain_reason="tired")
+
+
+def test_classification_carries_steps_and_step_limit() -> None:
+    result = Classification(code=None, abstain_reason="step_limit", steps=("model", "search"))
+    assert result.abstain_reason == "step_limit"
+    assert result.steps == ("model", "search")

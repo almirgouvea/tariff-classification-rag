@@ -158,3 +158,12 @@ def test_old_prediction_lines_without_reason_still_read(tmp_path: Path) -> None:
     path = tmp_path / "p.jsonl"
     path.write_text('{"id": "N1", "code": null, "latency_s": 1.0}\n', encoding="utf-8")
     assert read_predictions(path)["N1"].abstain_reason is None
+
+
+def test_runner_records_steps(tmp_path: Path) -> None:
+    def classify(text: str) -> Classification:
+        return Classification(code=HTSCode(digits="8504409580"), steps=("model", "search", "model"))
+
+    path = tmp_path / "p.jsonl"
+    execute([case("N1", "8504.40.9580")], classify, path)
+    assert read_predictions(path)["N1"].steps == ("model", "search", "model")

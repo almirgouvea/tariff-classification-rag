@@ -879,3 +879,19 @@ def test_gate_search_failure_hides_message(
     assert gate_run(evals, LeakyFailing()) == 1
     out = capsys.readouterr()
     assert "RuntimeError" in out.err and "LEAK" not in out.out + out.err
+
+
+def test_report_prints_process_lines() -> None:
+    from tariff_classifier.evaluation.cli import _table
+    from tariff_classifier.evaluation.scoring import score
+
+    from .cases import case, pred
+
+    cases = [case("N1", "8516.50.0060")]
+    plain = score(cases, {"N1": pred("N1", "8516.50.0060")})
+    assert "process:" not in _table(plain)
+    steps = ("model", "search", "hts_lookup:851650", "model")
+    with_steps = score(cases, {"N1": pred("N1", "8516.50.0060", steps=steps)})
+    text = _table(with_steps)
+    assert any(line.startswith("process: searched") for line in text.splitlines())
+    assert "tool use: search 1, hts_lookup 1" in text

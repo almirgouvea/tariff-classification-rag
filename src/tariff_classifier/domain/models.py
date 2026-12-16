@@ -12,7 +12,7 @@ Level = Literal[4, 6, 8, 10]
 
 # Why a classifier gave no code: the product is outside chapter 85, the model named a code
 # that is not in the HTS, the model refused, or its answer could not be read.
-AbstainReason = Literal["out_of_scope", "invalid_code", "refused", "unparsable"]
+AbstainReason = Literal["out_of_scope", "invalid_code", "refused", "unparsable", "step_limit"]
 
 
 class HTSCode(BaseModel):
@@ -80,6 +80,9 @@ class Classification(BaseModel):
     cited_rulings: tuple[str, ...] = ()
     cost_usd: float | None = Field(default=None, ge=0)
     abstain_reason: AbstainReason | None = None
+    # What a tool-using classifier did, in order (stage 9): "model", "search",
+    # "hts_lookup:<digits>", "get_ruling:<N>", "get_ruling_refused:<N>", "over_budget:<tool>".
+    steps: tuple[str, ...] = ()
 
     @model_validator(mode="after")
     def _reason_only_without_code(self) -> "Classification":
