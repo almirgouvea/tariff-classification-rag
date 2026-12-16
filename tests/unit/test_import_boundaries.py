@@ -17,6 +17,16 @@ OFFLINE = ("tariff_classifier.evalset", "tariff_classifier.ingestion", "tariff_c
         "tariff_classifier.retrieval.rerank",
         "tariff_classifier.retrieval.search",
         "tariff_classifier.rag.vector_rag",
+        "tariff_classifier.embeddings",
+        "tariff_classifier.hts_table",
+        pytest.param(
+            "tariff_classifier.assembly",
+            marks=pytest.mark.xfail(strict=True, reason="created in task 3"),
+        ),
+        pytest.param(
+            "tariff_classifier.api.app",
+            marks=pytest.mark.xfail(strict=True, reason="created in task 5"),
+        ),
     ],
 )
 def test_query_time_modules_do_not_load_offline_packages(module: str) -> None:
@@ -24,6 +34,30 @@ def test_query_time_modules_do_not_load_offline_packages(module: str) -> None:
     code = (
         f"import sys, {module}\n"
         f"print('\\n'.join(m for m in sys.modules if m.startswith({OFFLINE!r})))"
+    )
+    loaded = subprocess.run(
+        [sys.executable, "-c", code], capture_output=True, text=True, check=True
+    ).stdout.split()
+    assert loaded == []
+
+
+@pytest.mark.parametrize(
+    "module",
+    [
+        pytest.param(
+            "tariff_classifier.assembly",
+            marks=pytest.mark.xfail(strict=True, reason="created in task 3"),
+        ),
+        pytest.param(
+            "tariff_classifier.api.app",
+            marks=pytest.mark.xfail(strict=True, reason="created in task 5"),
+        ),
+    ],
+)
+def test_service_modules_do_not_load_evaluation(module: str) -> None:
+    code = (
+        f"import sys, {module}\n"
+        "print('\\n'.join(m for m in sys.modules if m.startswith('tariff_classifier.evaluation')))"
     )
     loaded = subprocess.run(
         [sys.executable, "-c", code], capture_output=True, text=True, check=True

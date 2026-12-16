@@ -5,7 +5,6 @@ the labels) and returns a Classifier: the classify function, the configuration r
 run.json, and a close hook the run calls at the end, even after Ctrl+C.
 """
 
-import hashlib
 import sys
 from collections.abc import Callable
 from dataclasses import dataclass
@@ -18,11 +17,12 @@ from pydantic import SecretStr, ValidationError
 
 from tariff_classifier.config import Settings
 from tariff_classifier.domain.models import Classification
+from tariff_classifier.embeddings import EmbeddingSpec, build_embeddings, spec_for_model_id
+from tariff_classifier.errors import ConfigurationError
 from tariff_classifier.evalset.pool import read_manifest
 from tariff_classifier.evaluation.baselines import always_abstain, most_common_code
-from tariff_classifier.evaluation.runner import Classify, RunError, file_sha256
-from tariff_classifier.ingestion.embedding import EmbeddingSpec, build_embeddings, spec_for_model_id
-from tariff_classifier.ingestion.errors import IngestError
+from tariff_classifier.evaluation.runner import Classify, RunError
+from tariff_classifier.hts_table import load_hts
 from tariff_classifier.rag.answer import RagAnswer
 from tariff_classifier.rag.llm_only import (
     EFFORT,
@@ -51,7 +51,6 @@ from tariff_classifier.retrieval.vector import (
     connect_readonly,
     read_collection,
 )
-from tariff_classifier.sources.hts import load_hts_codes
 
 
 def _nothing() -> None:
@@ -93,24 +92,17 @@ def _most_common(context: FactoryContext) -> Classifier:
     return Classifier(classify, {"code": str(code)})
 
 
-def _hts_files(data_dir: Path) -> list[Path]:
-    """The yearly basic editions and the current chapter 85 release (not the release list)."""
-    hts = data_dir / "raw" / "hts"
-    return sorted([*hts.glob("hts_*_basic.json"), *hts.glob("*_ch85.json")])
-
-
 def _valid_codes(data_dir: Path) -> tuple[frozenset[str], str]:
     """Chapter 85 codes in any local HTS file, and a short hash of those files.
 
     The union: evaluation rulings date from 2025 on and may use a code a later revision
     changed. The hash goes into run.json, so resuming after the files change is refused.
     """
-    files = _hts_files(data_dir)
-    if not files:
-        raise RunError(f"no HTS files in {data_dir / 'raw' / 'hts'}: run fetch-hts first")
-    codes = frozenset().union(*(load_hts_codes(path) for path in files))
-    listing = "".join(f"{path.name}:{file_sha256(path)}\n" for path in files)
-    return codes, hashlib.sha256(listing.encode("utf-8")).hexdigest()[:12]
+    try:
+        table = load_hts(data_dir)
+    except ConfigurationError as error:
+        raise RunError(str(error)) from None
+    return table.codes, table.sha256
 
 
 def _load_settings(load: Callable[[], Settings]) -> Settings:
@@ -159,7 +151,7 @@ def open_retriever(
             k=k,
             make_reranker=lambda kind: build_reranker(kind, settings),
         )
-    except (RetrievalError, IngestError) as error:
+    except (RetrievalError, ConfigurationError) as error:
         raise RunError(str(error)) from None
     except psycopg.Error as error:
         # Server messages can echo connection details: the class name only (rule 7).

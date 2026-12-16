@@ -24,6 +24,7 @@ from pydantic import ValidationError
 
 from tariff_classifier.config import Settings
 from tariff_classifier.db import DatabaseUnhealthyError, ExtensionMissingError, check_health
+from tariff_classifier.errors import ConfigurationError
 from tariff_classifier.evalset.pool import read_manifest
 from tariff_classifier.evaluation.runner import file_sha256
 from tariff_classifier.ingestion.corpus import Corpus, DocumentDraft, build_corpus, read_exclusions
@@ -326,7 +327,7 @@ def main(
             file=sys.stderr,
         )
         return 1
-    except IngestError as error:
+    except (IngestError, ConfigurationError) as error:
         print(f"error: {error}", file=sys.stderr)
         return 1
     except psycopg.Error as error:
