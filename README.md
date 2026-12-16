@@ -125,7 +125,7 @@ flowchart LR
 | `ingestion` | Select the kept rulings from the manifest, split each one into description, analysis and holding (or into fixed-size windows), redact the requester and refuse any ruling where personal data is left; add one document per current HTS chapter 85 line; embed every chunk and rebuild one collection in Postgres in a single transaction. **Refuses any ruling in `evals/index_exclusions.csv`** | Answer questions |
 | `retrieval` | Search as a LangChain `BaseRetriever`, on a read-only connection. Since stage 6: exact cosine search over one collection in pgvector. Since stage 7: Postgres full-text search, hybrid search (reciprocal rank fusion) and reranking (NVIDIA or Voyage), composed from one search spec shared by the evaluation and the classifier | Generate answers |
 | `rag` | The use case: retrieve → prompt → LLM → validate output → attach citations and disclaimer. Since stage 4: the LLM-only classifier, its prompt, the answer schema and the check that a code exists in the HTS, cost from token counts, optional Langfuse tracing. Since stage 6: the vector RAG classifier, its separate prompt and the citation check | Know which database is behind retrieval |
-| `agent` (stage 9) | Tool-using agent | — |
+| `agent` (stage 9) | A tool-using agent (`create_agent`) with three read-only tools: `search`, `hts_lookup` and `get_ruling`. Per-question state, a hard limit on model calls and a soft budget on tool calls; records each step for the process metrics | Write anything; serve rulings it has not found |
 | `api` (stage 8) | HTTP: input validation, rate limits, generic error responses, the duty rate looked up in the local HTS, citations with the retrieved passages. Refuses to start on a database role that can write | Hold business rules |
 | `assembly` (stage 8) | The composition root: builds the search, model, prompt and HTS table once, for both the evaluation and the API, so they serve the same system | Answer questions itself |
 | `evalset` | Build the dev and test sets from the collected rulings | Score anything |
@@ -384,6 +384,30 @@ uv run python -m tariff_classifier.evaluation retrieval-compare --collection sec
 - **The finalist was chosen by a margin of noise.** `hybrid+voyage` is above the vector search only on MRR, by 0.012. An earlier, discarded measurement of the same vector search (on the commit before the NVIDIA model fix) gave 0.712 instead of 0.702, because query embeddings vary slightly between calls. The rule still sent it to the LLM run, which found no difference (above). Changing the rule after seeing the numbers would have defeated its purpose.
 - Every result, with the reranker model, the fusion settings and the commit, is in [`evals/retrieval/variants/`](evals/retrieval/variants/); the finalist's run is [`evals/runs/20261216-004129-rag-vector-dev/`](evals/runs/20261216-004129-rag-vector-dev/).
 
+### The agent (stage 9)
+
+The chain always does the same thing: search once, put 8 passages in the prompt, answer. In 5 of its 9 errors on dev the right code was already among the passages, and in the other 4 it was not found at all. An agent can search again with other words, check a code in the schedule, or read a whole ruling before answering. Stage 9 asks whether that pays for itself.
+
+`rag-agent` is a LangChain `create_agent` loop on the same model (Claude Haiku 5.5, same effort and output limit) with three read-only tools:
+
+| Tool | Input | Returns |
+| :---- | :---- | :---- |
+| `search` | a product description (1 to 1,000 characters) | the 8 closest passages from the chosen search (vector, `sections__voyage-4-large`, all sources) |
+| `hts_lookup` | a chapter 85 code prefix, 4 to 10 digits | the HTS lines under it (code, description, general duty rate), at most 40 |
+| `get_ruling` | a ruling number | every passage of that ruling, but only if an earlier search in the same question returned it |
+
+**Limits.** At most 8 model calls per question, the final answer included; when they run out, the question abstains with `step_limit`. At most 10 tool calls; past that, a tool answers "tool budget used: give your final answer now" and the model still gets to answer. The final answer uses the chain's schema, through the API's native structured output, and goes through the same checks: the code must exist in the HTS, and citations are kept only if a tool returned that ruling.
+
+**Process adherence, not tool-choice accuracy.** There are no labels saying which tool was right for a question, and writing them would mean guessing a "correct" path that the scores then reward. Instead each run records the steps of every question and checks three rules a careful classifier would follow, over the in-scope questions it answered:
+
+- **searched:** it called `search` at least once;
+- **verified the code:** an `hts_lookup` prefix of at least 4 digits is a prefix of the final code;
+- **rulings grounded:** it never asked for a ruling it had not found (no refused `get_ruling`).
+
+The report also shows model and tool calls per question (mean and p95) and how often each tool was used.
+
+**Decision rule, fixed before the first run.** The agent replaces the chain only if, on dev, it is better at 6 digits by McNemar p < 0.05 **and** gets more cases right than it loses, against the stage-6 `rag-vector` dev run (82%, 41/50). At most 3 dev runs, the last being the one that decides; between runs only the agent prompt, the tool descriptions and output formats, and code defects may change. The test set runs only if the agent wins.
+
 ## Design decisions
 
 | Decision | Alternatives considered | Why |
@@ -476,3 +500,13 @@ uv run python -m tariff_classifier.evaluation retrieval-compare --collection sec
 | Retrieval gate in CI: fail if hit@8 on dev drops more than 1 case below the published result | Recompute the baseline; rerun the LLM on every PR | Search alone is cheap (55 query embeddings) and deterministic enough; 1 case absorbs the query-embedding noise seen in stage 7. It refuses to run if the index was rebuilt since the baseline |
 | `ingestion fetch-rulings` downloads exactly the rulings listed in the index manifest | Share the raw rulings; repeat the browser-seeded collection | Raw rulings name requesters, so they stay out of git; the collection started from searches saved in a browser, which a clone cannot repeat. Fetching numbers already published in a manifest is not enumeration (rule 8) |
 | Provider timeouts and retries are part of the run configuration | Library defaults | Anthropic: 30 s, 2 retries; Voyage query embeddings: 30 s (the library default is 600 s). A timeout changes which questions get an answer, so changing it makes a new run, not the same one |
+| The agent is LangChain's `create_agent` with the answer through `ProviderStrategy` | A hand-written tool loop; LangGraph from scratch; structured output as a tool | `create_agent` is the library's supported agent API: the loop, parallel tool calls and the call-limit middleware come tested. `ProviderStrategy` uses the API's native structured output, the same mechanism as the chain, so both answer in one schema. Checked live on Haiku 5.5 before planning |
+| Three read-only tools: search, HTS lookup, read a ruling | More tools (duty rates, notes, web); a single search tool | They match the chain's error analysis: a second search for the 4 misses, reading the code's lines for the near misses, a whole ruling when a passage is not enough. None can write, so a prompt injection has nothing to change (security table, stages 6 to 9) |
+| A hard limit of 8 model calls and a soft budget of 10 tool calls | One limit only; no limits | Model calls are what costs money and time, so they stop the loop. A tool budget that refuses with a message lets the model still answer with what it has, instead of losing the question |
+| `get_ruling` serves only rulings an earlier search returned | Any ruling number | The model could ask for ruling numbers it remembers from training. Serving only what a search found keeps every piece of evidence traceable to a search, and makes "rulings grounded" a real check. Excluded rulings are not in the index, so they cannot be served either way |
+| Process adherence (three rules from the steps) instead of tool-choice accuracy | Label the right tool per question | Labels would encode one "correct" path and reward imitating it. The rules check behaviour that any good path has, and need no extra labelling |
+| Adopt the agent only on McNemar p < 0.05 at 6 digits and more cases gained than lost; at most 3 dev runs | Adopt it if its accuracy is higher; tune until it wins | Fixed before the first run, like stage 7's rule. The run cap and the list of what may change between runs keep the dev set from being fitted by repeated tries |
+| A new abstain reason, `step_limit` | Count it as `unparsable` | It is a different failure (the agent ran out of calls, not out of format), and the report should show how often it happens |
+| Cost from a callback ledger of every model call | Add up the messages in the final state | `create_agent` raises on an answer that does not parse, and the messages are lost with the exception. The ledger sees every call as it ends, so a billed question always carries its cost |
+| Parallel tool calls allowed, each counted against the budget | Force one tool per turn | It is the model's default behaviour, and turning it off would change cost and latency. The per-question state is locked (LangChain may run parallel calls on threads), steps keep the order they were asked in, and a `get_ruling` in the same turn as the search that finds its ruling is refused |
+| A tool's database or retriever error raises, even after paid calls | Turn it into an abstention | It is infrastructure, not the model's answer: the run records the error class and `--resume` retries the question, so an outage never counts as a wrong answer |
