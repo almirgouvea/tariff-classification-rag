@@ -59,7 +59,7 @@ CONFIG_KEYS = {
     "k",
     "sources",
 }
-TIMEOUT_KEYS = {"timeout_s", "max_retries"}
+TIMEOUT_KEYS = {"timeout_s", "max_retries", "embedding_timeout_s"}
 BUILT = datetime(2026, 12, 15, 10, 0, 0, tzinfo=UTC)
 VOYAGE_SPEC = EMBEDDINGS["voyage-4-large"]
 
