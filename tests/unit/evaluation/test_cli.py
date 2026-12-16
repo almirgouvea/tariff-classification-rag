@@ -594,7 +594,14 @@ def test_retrieval_vector_without_flags_keeps_the_stage6_path(evals: Path) -> No
 
 
 def write_variant(
-    evals: Path, name: str, hit8: int, *, commit: str = "c", set_sha: str | None = None
+    evals: Path,
+    name: str,
+    hit8: int,
+    *,
+    commit: str = "c",
+    set_sha: str | None = None,
+    k: int = 10,
+    inputs: str = "0" * 64,
 ) -> None:
     folder = evals / "retrieval" / "variants"
     folder.mkdir(parents=True, exist_ok=True)
@@ -605,6 +612,8 @@ def write_variant(
             "rerank": spec.rerank,
             "commit": commit,
             "set_sha256": set_sha or file_sha256(evals / "dev.jsonl"),
+            "k": k,
+            "inputs_sha256": inputs,
         }
     )
     path = folder / f"windows__fake__all__{name}.json"
@@ -707,3 +716,36 @@ def test_failed_rerank_refuses_without_secrets(
     assert code == 1
     assert "search failed on N1 (RuntimeError)" in err
     assert "LEAK" not in err
+
+
+def test_retrieval_rank_variants_refuses_a_short_k(
+    evals: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    write_variant(evals, "vector", 0, k=5)
+    write_variant(evals, "hybrid", 40)
+    assert rank_variants(evals) == 1
+    assert "kept only 5 chunks" in capsys.readouterr().err
+
+
+def test_retrieval_rank_variants_refuses_mixed_builds(
+    evals: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    write_variant(evals, "vector", 46)
+    write_variant(evals, "hybrid", 47, inputs="1" * 64)
+    assert rank_variants(evals) == 1
+    assert "same build of the collection" in capsys.readouterr().err
+
+
+@pytest.mark.parametrize("command", ["retrieval", "run"])
+def test_unlisted_variant_is_refused(
+    evals: Path, capsys: pytest.CaptureFixture[str], command: str
+) -> None:
+    argv = [command, "--collection", "windows__fake", "--search", "fts", "--rerank", "voyage"]
+    if command == "run":
+        argv[1:1] = ["--classifier", "rag-vector"]
+        code = run(evals, *argv, classifiers={"rag-vector": _perfect()})
+    else:
+        code = variant_run(evals, FixedRetriever(by_id={}), *argv[1:])[0]
+    assert code == 1
+    assert "unknown search variant fts+voyage" in capsys.readouterr().err
+    assert not (evals / "retrieval" / "variants").exists()

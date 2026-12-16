@@ -54,7 +54,7 @@ from tariff_classifier.evaluation.scoring import (
 )
 from tariff_classifier.retrieval.hybrid import FUSION_DEPTH, RRF_K
 from tariff_classifier.retrieval.rerank import RERANK_CANDIDATES, RERANK_MODELS
-from tariff_classifier.retrieval.search import SearchSpec
+from tariff_classifier.retrieval.search import VARIANTS, SearchSpec
 
 REMINDER = "rule 9: the test set only reports a configuration already chosen"
 
@@ -307,7 +307,10 @@ def _retrieval_line(result: RetrievalResult) -> str:
 
 
 def _search_spec(args: argparse.Namespace) -> SearchSpec:
-    return SearchSpec(search=args.search or "vector", rerank=args.rerank or "none")
+    spec = SearchSpec(search=args.search or "vector", rerank=args.rerank or "none")
+    if spec.variant not in VARIANTS:
+        raise _Refused(f"unknown search variant {spec.variant}: use one of {', '.join(VARIANTS)}")
+    return spec
 
 
 def _retrieval_table(result: RetrievalResult) -> str:
@@ -389,9 +392,16 @@ def _variant_results(evals_dir: Path, collection: str, sources: str) -> list[Ret
         result = RetrievalResult.model_validate_json(path.read_text(encoding="utf-8"))
         if result.set_sha256 != dev_sha:
             raise _Refused(f"{path.name} was measured on another dev set: run it again")
+        if result.k < SELECTION_K:
+            raise _Refused(f"{path.name} kept only {result.k} chunks; the rule needs {SELECTION_K}")
         results.append(result)
     if not results:
         raise _Refused(f"no variants of {collection} ({sources}) in {folder}")
+    if len({(r.inputs_sha256, r.built_at, r.k) for r in results}) > 1:
+        raise _Refused(
+            "the variants must all search the same build of the collection with the same k: "
+            "run them again"
+        )
     if len({r.commit for r in results}) > 1:
         raise _Refused("the variants must all be measured on the same commit: run them again")
     return results
