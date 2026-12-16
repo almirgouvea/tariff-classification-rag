@@ -21,7 +21,7 @@ To run the LLM classifiers (paid calls), put an Anthropic API key in `.env` as `
 ```bash
 uv run python -m tariff_classifier.evaluation run --classifier llm-only   # dev set, a few cents
 uv run python -m tariff_classifier.evaluation run --classifier rag-vector --collection sections__voyage-4-large  # needs the index below
-uv run python -m tariff_classifier.evaluation run --classifier rag-vector --collection sections__voyage-4-large --search hybrid --rerank voyage  # a stage 7 variant
+uv run python -m tariff_classifier.evaluation run --classifier rag-vector --collection sections__voyage-4-large --search hybrid --rerank voyage  # a hybrid search variant
 ```
 
 ### Building the search index
@@ -73,7 +73,7 @@ uv run uvicorn tariff_classifier.api.app:app   # http://127.0.0.1:8000, docs at 
 
 Logs hold the request id, status, outcome, cost, latency and the description's length, never its text; errors are logged as an exception class only. The 200, 503 and 500 answers from `/classify` carry an `X-Request-ID` header that matches the log line.
 
-Example with an invented product (not from the evaluation sets), recorded at the end of stage 8:
+Example with an invented product (not from the evaluation sets), recorded when the API was built:
 
 ```bash
 curl -s -X POST http://127.0.0.1:8000/classify -H "Content-Type: application/json" \
@@ -123,13 +123,13 @@ CI also runs `tests/integration/test_api.py`: a small collection with fake embed
 [`.github/workflows/evals.yml`](../.github/workflows/evals.yml) holds two jobs that need keys and the hosted index:
 
 - **Retrieval gate**, on pull requests that touch the search code or the dev set: `evaluation retrieval-gate` searches the 55 dev cases and fails if hit@8 falls more than 1 case below the published 46/50. It costs a fraction of a cent (55 query embeddings) and writes its result to the job summary.
-- **Weekly dev run**: downloads the HTS, runs `rag-vector` on dev, compares it with the stage-6 run (McNemar) in the job summary and uploads the run folder as an artifact. It never commits and never fails on accuracy; it is a report (about $0.04).
+- **Weekly dev run**: downloads the HTS, runs `rag-vector` on dev, compares it with the published vector RAG dev run (McNemar) in the job summary and uploads the run folder as an artifact. It never commits and never fails on accuracy; it is a report (about $0.04).
 
 The test set never runs in CI: `evaluation run --set test` refuses when `GITHUB_ACTIONS=true` (rule 9).
 
 This repository configures no GitHub secrets, so both jobs print a warning and skip their paid steps, and the weekly schedule is commented out. To run them on a fork, add the repository secrets `READER_DATABASE_URL` (the read-only role, never the owner's URL), `VOYAGE_API_KEY`, `ANTHROPIC_API_KEY` and optionally `LANGFUSE_PUBLIC_KEY`, `LANGFUSE_SECRET_KEY` and `LANGFUSE_BASE_URL`, then uncomment the schedule. GitHub disables scheduled workflows after 60 days without repository activity.
 
-## Use it from an MCP client (stage 11)
+## Use it from an MCP client
 
 The same service also runs as a local [MCP](https://modelcontextprotocol.io) server, so an MCP client such as Claude Code or Claude Desktop can use it. The client starts the server and talks to it over stdio, so no port is opened. Every tool is read-only.
 
@@ -167,7 +167,7 @@ Keep keys in `.env`. Do not pass them with `claude mcp add -e` or an `env` block
 
 `search` and `classify` share the API's limits (`API_RATE_PER_MINUTE` per tool, `API_DAILY_QUESTIONS` in total). The counts live in the server process, as in the API: restarting the server, or running several clients that each start their own server, starts new counts, so the daily limit is not a spending ceiling. Failures reach the client as `unavailable: try again later` or `internal error (request id ...)`. The server's log, on stderr, holds the exception class and the request id, never the message, the description or the query. Libraries' INFO lines are kept off stderr, because Voyage logs a provider's error detail at that level. Stdout carries only the protocol. With Langfuse configured, `classify` is traced like an API request, and a failed step is recorded with its exception class only.
 
-Checked at the end of stage 11 with a real client: Claude Code in non-interactive mode, run with a temporary MCP configuration that held no keys and with Claude Haiku as the client's model. The tool calls and results, shortened:
+Checked with a real client when the MCP server was built: Claude Code in non-interactive mode, run with a temporary MCP configuration that held no keys and with Claude Haiku as the client's model. The tool calls and results, shortened:
 
 ```text
 classify(description="A cordless electric kettle, 1.7 l, 2200 W, with a detachable power base.")

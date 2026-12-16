@@ -13,7 +13,7 @@ Where the rulings and the tariff schedule come from, how they were collected, an
 
 ## Data collection
 
-Stage 1 collects US Customs rulings for chapter 85 (electrical machinery and electronics) and the tariff schedule, reproducibly and politely.
+The collection gathers US Customs rulings for chapter 85 (electrical machinery and electronics) and the tariff schedule, reproducibly and politely.
 
 ```bash
 # 1. Save CROSS search results from the browser (CSV export or page) into data/raw/cross_search/
@@ -43,7 +43,7 @@ Kept rulings concentrate where imports of electronics do: 8543 (other electrical
 
 ## Evaluation sets
 
-Stage 2 holds out the questions the assistant is scored on, and the list of rulings the search index must never contain.
+The evaluation sets hold out the questions the assistant is scored on, and the list of rulings the search index must never contain.
 
 ```bash
 uv run python -m tariff_classifier.evalset build   # select, draft, and publish once every case is reviewed
