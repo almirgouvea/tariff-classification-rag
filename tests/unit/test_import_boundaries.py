@@ -22,6 +22,7 @@ OFFLINE = ("tariff_classifier.evalset", "tariff_classifier.ingestion", "tariff_c
         "tariff_classifier.hts_table",
         "tariff_classifier.assembly",
         "tariff_classifier.api.app",
+        "tariff_classifier.mcp_server.server",
     ],
 )
 def test_query_time_modules_do_not_load_offline_packages(module: str) -> None:
@@ -41,6 +42,7 @@ def test_query_time_modules_do_not_load_offline_packages(module: str) -> None:
     [
         "tariff_classifier.assembly",
         "tariff_classifier.api.app",
+        "tariff_classifier.mcp_server.server",
     ],
 )
 def test_service_modules_do_not_load_evaluation(module: str) -> None:

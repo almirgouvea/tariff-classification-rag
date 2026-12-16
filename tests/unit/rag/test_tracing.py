@@ -2,12 +2,13 @@
 
 import traceback
 from typing import Any, ClassVar
-from uuid import UUID
+from uuid import UUID, uuid4
 
 import pytest
 from langchain_core.callbacks import BaseCallbackHandler
 from langchain_core.messages import AIMessage, BaseMessage
 from langchain_core.runnables import RunnableLambda
+from langfuse.langchain import CallbackHandler
 from pydantic import SecretStr
 
 from tariff_classifier.config import Settings
@@ -15,7 +16,7 @@ from tariff_classifier.rag import tracing
 from tariff_classifier.rag.answer import LlmAnswer
 from tariff_classifier.rag.llm_only import LlmOnlyClassifier
 from tariff_classifier.rag.pricing import PRICES
-from tariff_classifier.rag.tracing import langfuse_tracing
+from tariff_classifier.rag.tracing import RedactingCallbackHandler, langfuse_tracing
 
 DB_URL = "postgresql://user:pass@localhost:5432/customs"
 
@@ -44,7 +45,7 @@ class FakeHandler(BaseCallbackHandler):
 def _fakes(monkeypatch: pytest.MonkeyPatch) -> None:
     FakeClient.instances = []
     monkeypatch.setattr(tracing, "Langfuse", FakeClient)
-    monkeypatch.setattr(tracing, "CallbackHandler", FakeHandler)
+    monkeypatch.setattr(tracing, "RedactingCallbackHandler", FakeHandler)
 
 
 def _settings(public: str | None = "pk-lf-1", secret: str | None = "sk-lf-LEAK-9") -> Settings:
@@ -139,3 +140,25 @@ def test_for_session_keeps_handler_and_sets_session() -> None:
         "langfuse_session_id": "req-123",
         "langfuse_tags": ["api", "c"],
     }
+
+
+ERROR_HOOKS = ("on_retriever_error", "on_chain_error", "on_tool_error", "on_llm_error")
+
+
+@pytest.mark.parametrize("hook", ERROR_HOOKS)
+def test_trace_errors_carry_only_the_class(hook: str, monkeypatch: pytest.MonkeyPatch) -> None:
+    # Langfuse records str(error) as the observation's status; a provider or database message
+    # can hold a key or the database URL, so the trace gets the class name only (rule 7).
+    seen: list[BaseException] = []
+
+    def record(self: Any, error: BaseException, **kwargs: Any) -> None:
+        seen.append(error)
+
+    monkeypatch.setattr(CallbackHandler, hook, record)
+    handler = RedactingCallbackHandler(public_key="pk-lf-test")  # the real class, not the fake
+    getattr(handler, hook)(
+        ConnectionError("postgresql://u:SECRET@h sk-ant-SECRET"), run_id=uuid4(), tags=["x"]
+    )
+    [error] = seen
+    assert str(error) == "ConnectionError" and "SECRET" not in repr(error)
+    assert error.__cause__ is None and error.__context__ is None

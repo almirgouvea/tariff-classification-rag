@@ -8,6 +8,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+from langchain_core.documents import Document
 from pydantic import SecretStr
 
 from tariff_classifier.api import service as service_module
@@ -24,8 +25,10 @@ class FakeConn:
     def __init__(self, superuser: bool = False, writes: bool = False) -> None:
         self.answers = {"rolsuper": superuser, "has_table_privilege": writes}
         self.row: tuple[Any, ...] | None = None
+        self.params: Any = None
 
     def execute(self, query: str, params: Any = None) -> "FakeConn":
+        self.params = params
         if "rolsuper" in query:
             self.row = (self.answers["rolsuper"],)
         elif "has_table_privilege" in query:
@@ -36,6 +39,9 @@ class FakeConn:
 
     def fetchone(self) -> tuple[Any, ...] | None:
         return self.row
+
+    def fetchall(self) -> list[tuple[Any, ...]]:
+        return []
 
 
 class FakePool:
@@ -63,6 +69,12 @@ class Assembled:
                 return rag_result()
 
         self.classifier = Classifier()
+
+        class Retriever:
+            def invoke(self, query: str) -> list[Document]:
+                return [Document(page_content=f"passage for {query}")]
+
+        self.retriever = Retriever()
 
     def close(self) -> None:
         self.closed = True
@@ -138,3 +150,16 @@ def test_load_service_builds_the_limiter_from_settings(tmp_path: Path) -> None:
         s, tmp_path, open_pool=lambda url: pool, build=lambda *a, **k: Assembled(), rate_limit=False
     )
     assert unlimited.limiter is None
+
+
+def test_load_service_exposes_search_and_ruling_reader(tmp_path: Path) -> None:
+    conn = FakeConn()
+    service = load_service(
+        settings(),
+        tmp_path,
+        open_pool=lambda url: FakePool(conn),
+        build=lambda *a, **k: Assembled(),
+    )
+    assert [d.page_content for d in service.search("a kettle")] == ["passage for a kettle"]
+    assert service.read_ruling("N300001") == []
+    assert conn.params == (COLLECTION, "N300001")

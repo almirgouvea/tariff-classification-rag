@@ -15,6 +15,7 @@ htmlcov/
 
 # Local configuration and secrets
 .env
+.mcp.json
 
 # Raw downloaded data (stage 1 records sources and dates separately)
 data/raw/

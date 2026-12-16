@@ -9,12 +9,80 @@ answer: LangChain swallows callback errors, and close() never raises.
 import sys
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
+from typing import Any
+from uuid import UUID
 
 from langchain_core.runnables import RunnableConfig
 from langfuse import Langfuse
 from langfuse.langchain import CallbackHandler
 
 from tariff_classifier.config import ProviderSettings
+
+
+class RedactedError(Exception):
+    """Stands in for an error in a trace; its text is the original error's class name only."""
+
+
+def _redacted(error: BaseException) -> RedactedError:
+    return RedactedError(type(error).__name__)
+
+
+class RedactingCallbackHandler(CallbackHandler):
+    """Langfuse's handler, but a failed step is recorded with the error's class, not its text.
+
+    Langfuse stores str(error) as the observation's status message. A provider or database
+    error's text can hold a key or part of the database URL (rule 7), so the four error hooks
+    pass on a stand-in that carries only the class name.
+    """
+
+    def on_retriever_error(
+        self,
+        error: BaseException,
+        *,
+        run_id: UUID,
+        parent_run_id: UUID | None = None,
+        **kwargs: Any,
+    ) -> Any:
+        return super().on_retriever_error(
+            _redacted(error), run_id=run_id, parent_run_id=parent_run_id, **kwargs
+        )
+
+    def on_chain_error(
+        self,
+        error: BaseException,
+        *,
+        run_id: UUID,
+        parent_run_id: UUID | None = None,
+        tags: list[str] | None = None,
+        **kwargs: Any,
+    ) -> None:
+        super().on_chain_error(
+            _redacted(error), run_id=run_id, parent_run_id=parent_run_id, tags=tags, **kwargs
+        )
+
+    def on_tool_error(
+        self,
+        error: BaseException,
+        *,
+        run_id: UUID,
+        parent_run_id: UUID | None = None,
+        **kwargs: Any,
+    ) -> Any:
+        return super().on_tool_error(
+            _redacted(error), run_id=run_id, parent_run_id=parent_run_id, **kwargs
+        )
+
+    def on_llm_error(
+        self,
+        error: BaseException,
+        *,
+        run_id: UUID,
+        parent_run_id: UUID | None = None,
+        **kwargs: Any,
+    ) -> Any:
+        return super().on_llm_error(
+            _redacted(error), run_id=run_id, parent_run_id=parent_run_id, **kwargs
+        )
 
 
 @dataclass(frozen=True)
@@ -40,7 +108,7 @@ def langfuse_tracing(
         secret_key=secret_key.get_secret_value(),
         base_url=settings.langfuse_base_url,
     )
-    handler = CallbackHandler(public_key=public_key)
+    handler = RedactingCallbackHandler(public_key=public_key)
 
     def close() -> None:
         try:

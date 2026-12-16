@@ -107,7 +107,7 @@ class FakeHandler(BaseCallbackHandler):
 @pytest.fixture(autouse=True)
 def _no_langfuse(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(tracing, "Langfuse", FakeClient)
-    monkeypatch.setattr(tracing, "CallbackHandler", FakeHandler)
+    monkeypatch.setattr(tracing, "RedactingCallbackHandler", FakeHandler)
 
 
 @pytest.fixture

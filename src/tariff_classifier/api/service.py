@@ -13,6 +13,7 @@ from pathlib import Path
 from typing import Any, Final, Protocol
 
 import psycopg
+from langchain_core.documents import Document
 from langchain_core.runnables import RunnableConfig
 from psycopg_pool import ConnectionPool
 from pydantic import SecretStr
@@ -24,7 +25,7 @@ from tariff_classifier.errors import ConfigurationError
 from tariff_classifier.hts_table import HtsTable
 from tariff_classifier.rag.vector_rag import RagResult
 from tariff_classifier.retrieval.errors import RetrievalError
-from tariff_classifier.retrieval.vector import read_collection
+from tariff_classifier.retrieval.vector import RulingReader, read_collection, ruling_reader
 
 # psycopg_pool logs failed connection attempts with libpq's message, which can echo part of
 # the URL (rule 7). Pool failures surface as PoolTimeout instead.
@@ -45,6 +46,8 @@ class Service:
     health: Callable[[], tuple[str, datetime]]  # raises when the index is unreachable
     trace_config: Callable[[str], RunnableConfig | None]  # per request id
     close: Callable[[], None]
+    search: Callable[[str], list[Document]]  # the chosen search (k = 8), for the MCP server
+    read_ruling: RulingReader  # every chunk of one indexed ruling, for the MCP server
     limiter: RateLimiter | None = None  # None: no limits (the evaluation through HTTP)
     # What identifies the classifier served (the run config); never sent to clients.
     config: Mapping[str, str] = field(default_factory=dict)
@@ -144,6 +147,8 @@ def load_service(
         health=health,
         trace_config=trace_config,
         close=close,
+        search=assembled.retriever.invoke,
+        read_ruling=ruling_reader(pool.connection, collection),
         limiter=RateLimiter(
             settings.api_rate_per_minute,
             settings.api_daily_questions,

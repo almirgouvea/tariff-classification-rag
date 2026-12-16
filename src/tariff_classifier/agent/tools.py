@@ -154,13 +154,63 @@ class QuestionState:
             self.query_tokens += tokens
 
 
-def _digits(code: str) -> str:
-    return code.strip().replace(".", "").replace(" ", "")
+INVALID_QUERY: Final = f"invalid query: write 1 to {MAX_QUERY_CHARS} characters"
+INVALID_CODE: Final = "invalid code: give 4 to 10 digits, for example 8516.50"
+OUTSIDE_CHAPTER: Final = "outside chapter 85: this assistant covers chapter 85 only"
+
+
+class ToolInputError(ValueError):
+    """A tool argument the tool refuses; its text is what the tool returns to the model."""
 
 
 def _format_dotted(digits: str) -> str:
     parts = [digits[:4], digits[4:6], digits[6:]]
     return ".".join(p for p in parts if p)
+
+
+# Stateless pieces shared by the agent's tools and the MCP server (stage 11).
+
+
+def parse_query(query: str) -> str:
+    """The query without surrounding blanks, or ToolInputError when empty or too long."""
+    text = query.strip()
+    if not text or len(text) > MAX_QUERY_CHARS:
+        raise ToolInputError(INVALID_QUERY)
+    return text
+
+
+def format_search(documents: Sequence[Document]) -> str:
+    return f"<search_results>\n{format_chunks(documents)}</search_results>"
+
+
+def parse_hts_prefix(code: str) -> str:
+    """The digits of a chapter 85 prefix of 4 to 10 digits (dots and spaces allowed)."""
+    digits = code.strip().replace(".", "").replace(" ", "")
+    if not digits.isascii() or not digits.isdigit() or not 4 <= len(digits) <= 10:
+        raise ToolInputError(INVALID_CODE)
+    if not digits.startswith("85"):
+        raise ToolInputError(OUTSIDE_CHAPTER)
+    return digits
+
+
+def format_hts_lines(hts: HtsTable, digits: str) -> str:
+    """The HTS lines under `digits` (at most MAX_HTS_LINES), or a 'no line' message."""
+    matches = sorted(k for k in hts.entries if k.startswith(digits))
+    if not matches:
+        return f"no HTS chapter 85 line starts with {escape(_format_dotted(digits))}"
+    lines = []
+    for key in matches[:MAX_HTS_LINES]:
+        entry = hts.entries[key]
+        rate = entry.general_rate or "-"
+        lines.append(f"{entry.code} | {escape(entry.description)} | {escape(rate)}")
+    more = len(matches) - MAX_HTS_LINES
+    if more > 0:
+        lines.append(f"... {more} more, use a longer prefix")
+    return "<hts_lines>\n" + "\n".join(lines) + "\n</hts_lines>"
+
+
+def format_ruling(ref: str, documents: Sequence[Document]) -> str:
+    return f'<ruling number="{escape(ref)}">\n{format_chunks(documents)}</ruling>'
 
 
 def make_tools(
@@ -177,9 +227,10 @@ def make_tools(
         call: ToolCall = ("search", {"query": query})
         if not state.take_budget(call):
             return BUDGET_MESSAGE
-        text = query.strip()
-        if not text or len(text) > MAX_QUERY_CHARS:
-            return f"invalid query: write 1 to {MAX_QUERY_CHARS} characters"
+        try:
+            text = parse_query(query)
+        except ToolInputError as error:
+            return str(error)
         documents = retriever.invoke(text)
         state.add_query_tokens(estimate_tokens(text))
         state.see(
@@ -189,31 +240,19 @@ def make_tools(
         )
         state.keep(documents)
         state.record(call, "search")
-        return f"<search_results>\n{format_chunks(documents)}</search_results>"
+        return format_search(documents)
 
     @tool("hts_lookup", description=HTS_LOOKUP_DESCRIPTION, args_schema=TOOL_ARGS["hts_lookup"])
     def hts_lookup(code: str) -> str:
         call: ToolCall = ("hts_lookup", {"code": code})
         if not state.take_budget(call):
             return BUDGET_MESSAGE
-        digits = _digits(code)
-        if not digits.isascii() or not digits.isdigit() or not 4 <= len(digits) <= 10:
-            return "invalid code: give 4 to 10 digits, for example 8516.50"
-        if not digits.startswith("85"):
-            return "outside chapter 85: this assistant covers chapter 85 only"
+        try:
+            digits = parse_hts_prefix(code)
+        except ToolInputError as error:
+            return str(error)
         state.record(call, f"hts_lookup:{digits}")
-        matches = sorted(k for k in hts.entries if k.startswith(digits))
-        if not matches:
-            return f"no HTS chapter 85 line starts with {escape(_format_dotted(digits))}"
-        lines = []
-        for key in matches[:MAX_HTS_LINES]:
-            entry = hts.entries[key]
-            rate = entry.general_rate or "-"
-            lines.append(f"{entry.code} | {escape(entry.description)} | {escape(rate)}")
-        more = len(matches) - MAX_HTS_LINES
-        if more > 0:
-            lines.append(f"... {more} more, use a longer prefix")
-        return "<hts_lines>\n" + "\n".join(lines) + "\n</hts_lines>"
+        return format_hts_lines(hts, digits)
 
     @tool("get_ruling", description=GET_RULING_DESCRIPTION, args_schema=TOOL_ARGS["get_ruling"])
     def get_ruling(number: str) -> str:
@@ -228,6 +267,6 @@ def make_tools(
         documents = read_ruling(ref)
         state.keep(documents)
         state.record(call, f"get_ruling:{ref}")
-        return f'<ruling number="{escape(ref)}">\n{format_chunks(documents)}</ruling>'
+        return format_ruling(ref, documents)
 
     return [search, hts_lookup, get_ruling]

@@ -12,11 +12,18 @@ from pydantic import BaseModel
 from tariff_classifier.agent.prompt import tools_sha256
 from tariff_classifier.agent.tools import (
     BUDGET_MESSAGE,
+    INVALID_QUERY,
     MAX_TOOL_CALLS,
     SEARCH_FIRST,
     TOOL_ARGS,
     QuestionState,
+    ToolInputError,
+    format_hts_lines,
+    format_ruling,
+    format_search,
     make_tools,
+    parse_hts_prefix,
+    parse_query,
 )
 from tariff_classifier.domain.models import HTSCode
 from tariff_classifier.hts_table import HtsEntry, HtsTable
@@ -215,3 +222,38 @@ def test_tools_hash_covers_argument_schemas(monkeypatch: pytest.MonkeyPatch) -> 
     before = tools_sha256()
     monkeypatch.setitem(TOOL_ARGS, "search", Renamed)
     assert tools_sha256() != before
+
+
+def test_tools_hash_unchanged() -> None:
+    assert tools_sha256() == "925c931433e4"
+
+
+def test_parse_query_strips_and_bounds() -> None:
+    assert parse_query("  kettle ") == "kettle"
+    for bad in ("", "   ", "x" * 1001):
+        with pytest.raises(ToolInputError) as caught:
+            parse_query(bad)
+        assert str(caught.value) == INVALID_QUERY
+
+
+def test_parse_hts_prefix() -> None:
+    assert parse_hts_prefix("8516.50") == "851650"
+    for bad in ("85", "abc", "8516\u066050"):
+        with pytest.raises(ToolInputError) as caught:
+            parse_hts_prefix(bad)
+        assert str(caught.value) == "invalid code: give 4 to 10 digits, for example 8516.50"
+    with pytest.raises(ToolInputError) as caught:
+        parse_hts_prefix("8471")
+    assert str(caught.value) == "outside chapter 85: this assistant covers chapter 85 only"
+
+
+def test_shared_functions_match_the_agent_tools() -> None:
+    state = QuestionState()
+    made = tools(state)
+    heater = [doc("N111111", "a heater ruling")]
+    assert made["search"].invoke({"query": "heater"}) == format_search(heater)
+    assert made["hts_lookup"].invoke({"code": "8516.50"}) == format_hts_lines(table(), "851650")
+    assert made["hts_lookup"].invoke({"code": "8599"}) == format_hts_lines(table(), "8599")
+    state.model_turn([])
+    full = [doc("N111111", "full text of N111111")]
+    assert made["get_ruling"].invoke({"number": "N111111"}) == format_ruling("N111111", full)

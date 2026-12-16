@@ -24,22 +24,19 @@ from fastapi.responses import JSONResponse, Response
 
 from tariff_classifier.api.errors import is_unavailable
 from tariff_classifier.api.limits import retry_after_header
+from tariff_classifier.api.response import build_response
 from tariff_classifier.api.schemas import (
     MAX_CHARS,
     MIN_CHARS,
-    Citation,
     ClassifyRequest,
     ClassifyResponse,
     HealthResponse,
-    HtsInfo,
 )
 from tariff_classifier.api.service import Service, load_service
 from tariff_classifier.config import ServiceSettings
-from tariff_classifier.rag.vector_rag import RagResult
 
 log: Final = logging.getLogger("tariff_classifier.api")
 
-CROSS_URL: Final = "https://rulings.cbp.gov/ruling/{ruling}"
 INVALID: Final = {
     "error": "invalid_request",
     "detail": f'send JSON {{"description": "..."}} with {MIN_CHARS} to {MAX_CHARS} characters',
@@ -58,45 +55,6 @@ def configure_logging() -> None:
 def _default_load() -> Service:
     configure_logging()
     return load_service(ServiceSettings(), Path("data"))
-
-
-def citations(result: RagResult) -> list[Citation]:
-    """Each cited ruling with the passages of it that were retrieved, in retrieval order."""
-    out = []
-    for ruling in result.classification.cited_rulings:
-        chunks = [
-            d
-            for d in result.documents
-            if d.metadata.get("source") == "ruling" and d.metadata.get("ref") == ruling
-        ]
-        url = next((str(d.metadata["url"]) for d in chunks if d.metadata.get("url")), None)
-        out.append(
-            Citation(
-                ruling=ruling,
-                url=url or CROSS_URL.format(ruling=ruling),
-                passages=[d.page_content for d in chunks],
-            )
-        )
-    return out
-
-
-def _response(
-    service: Service, request_id: str, result: RagResult, latency_ms: int
-) -> ClassifyResponse:
-    c = result.classification
-    entry = service.hts.entry(c.code) if c.code is not None else None
-    return ClassifyResponse(
-        request_id=request_id,
-        code=str(c.code) if c.code is not None else None,
-        abstained=c.code is None,
-        abstain_reason=c.abstain_reason,
-        hts=HtsInfo(description=entry.description, general_rate=entry.general_rate)
-        if entry
-        else None,
-        citations=citations(result),
-        cost_usd=c.cost_usd,
-        latency_ms=latency_ms,
-    )
 
 
 def create_app(
@@ -153,7 +111,7 @@ def create_app(
         try:
             result = service.answer(body.description, service.trace_config(request_id))
             latency_ms = round((clock() - start) * 1000)
-            response = _response(service, request_id, result, latency_ms)
+            response = build_response(service.hts, request_id, result, latency_ms)
         except Exception as error:
             status = 503 if is_unavailable(error) else 500
             log.warning(
