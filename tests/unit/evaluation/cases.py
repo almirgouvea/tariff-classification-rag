@@ -33,7 +33,14 @@ def pred(
     cost: float | None = None,
     latency: float = 1.0,
     reason: AbstainReason | None = None,
+    steps: tuple[str, ...] = (),
 ) -> Prediction:
     return Prediction(
-        id=id, code=code, cost_usd=cost, latency_s=latency, error=error, abstain_reason=reason
+        id=id,
+        code=code,
+        cost_usd=cost,
+        latency_s=latency,
+        error=error,
+        abstain_reason=reason,
+        steps=steps,
     )

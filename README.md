@@ -4,7 +4,7 @@
 
 A RAG assistant that suggests the tariff classification of an imported product and **cites the customs rulings that support it**, so an analyst can check the answer before the goods ship.
 
-> **Status:** stage 8 of 12 is done. Vector RAG over 256 chapter 85 rulings and the HTS scores 78% at 6 digits on the test set (42% for the LLM alone), and it runs as a local FastAPI service on a read-only database role. See the [results](#results) and the [roadmap](#roadmap).
+> **Status:** stage 9 of 12 is done. Vector RAG over 256 chapter 85 rulings and the HTS scores 78% at 6 digits on the test set (42% for the LLM alone), and it runs as a local FastAPI service on a read-only database role. A tool-using agent scored 86% on dev against the chain's 82%, a gain within noise at 4.6 times the cost, so the chain stays. See the [results](#results) and the [roadmap](#roadmap).
 
 ## The problem
 
@@ -125,7 +125,7 @@ flowchart LR
 | `ingestion` | Select the kept rulings from the manifest, split each one into description, analysis and holding (or into fixed-size windows), redact the requester and refuse any ruling where personal data is left; add one document per current HTS chapter 85 line; embed every chunk and rebuild one collection in Postgres in a single transaction. **Refuses any ruling in `evals/index_exclusions.csv`** | Answer questions |
 | `retrieval` | Search as a LangChain `BaseRetriever`, on a read-only connection. Since stage 6: exact cosine search over one collection in pgvector. Since stage 7: Postgres full-text search, hybrid search (reciprocal rank fusion) and reranking (NVIDIA or Voyage), composed from one search spec shared by the evaluation and the classifier | Generate answers |
 | `rag` | The use case: retrieve → prompt → LLM → validate output → attach citations and disclaimer. Since stage 4: the LLM-only classifier, its prompt, the answer schema and the check that a code exists in the HTS, cost from token counts, optional Langfuse tracing. Since stage 6: the vector RAG classifier, its separate prompt and the citation check | Know which database is behind retrieval |
-| `agent` (stage 9) | Tool-using agent | — |
+| `agent` (stage 9) | A tool-using agent (`create_agent`) with three read-only tools: `search`, `hts_lookup` and `get_ruling`. Per-question state, a hard limit on model calls and a soft budget on tool calls; records each step for the process metrics | Write anything; serve rulings it has not found |
 | `api` (stage 8) | HTTP: input validation, rate limits, generic error responses, the duty rate looked up in the local HTS, citations with the retrieved passages. Refuses to start on a database role that can write | Hold business rules |
 | `assembly` (stage 8) | The composition root: builds the search, model, prompt and HTS table once, for both the evaluation and the API, so they serve the same system | Answer questions itself |
 | `evalset` | Build the dev and test sets from the collected rulings | Score anything |
@@ -278,7 +278,7 @@ Each stage ends with something working. No improvement is accepted without a num
 | 6 ✅ | Vector RAG, comparing 2 embedding models and 2 chunking strategies | Retrieval hit@k and MRR, accuracy, cost, citation quality |
 | 7 ✅ | Hybrid search and reranking | Seven search variants paired against the vector search; accuracy of the finalist |
 | 8 ✅ | FastAPI service, failure handling, evals in GitHub Actions | Cost and latency per question |
-| 9 | LangChain agent with 3 tools | Does the agent beat the chain? Tool choice accuracy |
+| 9 ✅ | LangChain agent with 3 tools | Does the agent beat the chain? Process adherence (searched, verified the code, rulings grounded) |
 | 10 | Second model provider, plus a free open-weight model | Claude vs. OpenAI vs. an open-weight model (NVIDIA Nemotron): accuracy, cost, latency |
 | 11 | MCP server exposing the tools | Works in an MCP client |
 | 12 | Demo, write-up and video | — |
@@ -295,7 +295,8 @@ Filled in as each stage is measured. Choices within a stage are compared on the 
 | Vector RAG: sections, voyage-4-large, 8 chunks (stage 6) | 80% [67.0–88.8] | 78% [64.8–87.2] | 74% [60.4–84.1] | 50% [36.6–63.4] | 6% | $0.0008 | 5.0 s median, 7.8 s p95 |
 | Hybrid search + Voyage rerank (stage 7) | not run on test: no gain on dev (see below) | | | | | | |
 | Vector RAG via the API (stage 8), **dev** | 84% [71.5–91.7] | 80% [67.0–88.8] | 76% [62.6–85.7] | 48% [34.8–61.5] | 8% | $0.0007 | 4.0 s median, 6.8 s p95 |
-| Agent with tools | | | | | | | |
+| Agent with 3 tools (stage 9), **dev** | 88% [76.2–94.4] | 86% [73.8–93.0] | 82% [69.2–90.2] | 50% [36.6–63.4] | 2% | $0.0032 | 8.9 s median, 18.1 s p95 |
+| Agent with tools, test | not run: no significant gain on dev (see the agent section) | | | | | | |
 
 The stage-8 row is on **dev**, not test: it checks that the service serves the measured system, not a new configuration (rule 9). The `rag-api` classifier sends each dev case through the real app (validation, serialization, error handling, the pool on the read-only role) in process. Against the stage-6 `rag-vector` dev run (82% at 6 digits), it answered 1 case more and 2 cases fewer correctly: 80%, McNemar p = 1.0, the run-to-run noise of the model. The same day the retrieval gate, on the read-only role, matched the published search exactly (hit@8 46/50, MRR 0.702).
 
@@ -383,6 +384,50 @@ uv run python -m tariff_classifier.evaluation retrieval-compare --collection sec
 - **The NVIDIA reranker made the order worse**, with and without hybrid search (2.5 to 3 cases down for each one up, p ≈ 0.035). The Voyage reranker repaired what hybrid search lost, but no more: against the vector search, the same cases are in the top 8, and 10 move up while 10 move down.
 - **The finalist was chosen by a margin of noise.** `hybrid+voyage` is above the vector search only on MRR, by 0.012. An earlier, discarded measurement of the same vector search (on the commit before the NVIDIA model fix) gave 0.712 instead of 0.702, because query embeddings vary slightly between calls. The rule still sent it to the LLM run, which found no difference (above). Changing the rule after seeing the numbers would have defeated its purpose.
 - Every result, with the reranker model, the fusion settings and the commit, is in [`evals/retrieval/variants/`](evals/retrieval/variants/); the finalist's run is [`evals/runs/20261216-004129-rag-vector-dev/`](evals/runs/20261216-004129-rag-vector-dev/).
+
+### The agent (stage 9)
+
+The chain always does the same thing: search once, put 8 passages in the prompt, answer. In 5 of its 9 errors on dev the right code was already among the passages, and in the other 4 it was not found at all. An agent can search again with other words, check a code in the schedule, or read a whole ruling before answering. Stage 9 asks whether that pays for itself.
+
+`rag-agent` is a LangChain `create_agent` loop on the same model (Claude Haiku 5.5, same effort and output limit) with three read-only tools:
+
+| Tool | Input | Returns |
+| :---- | :---- | :---- |
+| `search` | a product description (1 to 1,000 characters) | the 8 closest passages from the chosen search (vector, `sections__voyage-4-large`, all sources) |
+| `hts_lookup` | a chapter 85 code prefix, 4 to 10 digits | the HTS lines under it (code, description, general duty rate), at most 40 |
+| `get_ruling` | a ruling number | every passage of that ruling, but only if an earlier search in the same question returned it |
+
+**Limits.** At most 8 model calls per question, the final answer included; when they run out, the question abstains with `step_limit`. At most 10 tool calls; past that, a tool answers "tool budget used: give your final answer now" and the model still gets to answer. The final answer uses the chain's schema, through the API's native structured output, and goes through the same checks: the code must exist in the HTS, and citations are kept only if a tool returned that ruling.
+
+**Process adherence, not tool-choice accuracy.** There are no labels saying which tool was right for a question, and writing them would mean guessing a "correct" path that the scores then reward. Instead each run records the steps of every question and checks three rules a careful classifier would follow, over the in-scope questions it answered:
+
+- **searched:** it called `search` at least once;
+- **verified the code:** an `hts_lookup` prefix of at least 4 digits is a prefix of the final code;
+- **rulings grounded:** it never asked for a ruling it had not found (no refused `get_ruling`).
+
+The report also shows model and tool calls per question (mean and p95) and how often each tool was used.
+
+**Decision rule, fixed before the first run.** The agent replaces the chain only if, on dev, it is better at 6 digits by McNemar p < 0.05 **and** gets more cases right than it loses, against the stage-6 `rag-vector` dev run (82%, 41/50). At most 3 dev runs, the last being the one that decides; between runs only the agent prompt, the tool descriptions and output formats, and code defects may change. The test set runs only if the agent wins.
+
+**Results on dev.** Two runs, the second deciding (the third allowed run was not needed: no prompt change could plausibly reach the bar, and more tries would fit the dev set).
+
+| | Chain (stage 6) | Agent, run 1 | Agent, run 2 |
+| :---- | :----: | :----: | :----: |
+| Accuracy at 6 digits | 82% (41/50) | 82% (41/50) | 86% (43/50) |
+| Accuracy at 8 digits | 78% | 78% | 82% |
+| Out-of-scope cases abstained | 4/5 | 4/5 | 3/5 |
+| Citation precision | 100% | 100% | 95% |
+| Searched / verified the code / rulings grounded | — | 100% / 79% / 100% | 100% / 100% / 100% |
+| Model calls per question, mean (p95) | 1 | 3.0 (6) | 4.0 (7) |
+| Tool use: search / hts_lookup / get_ruling | — | 110 / 55 / 0 | 140 / 66 / 3 |
+| Cost per question | $0.0007 | $0.0022 | $0.0032 |
+| Latency, median | 4.7 s | 7.7 s | 8.9 s |
+| Against the chain at 6 digits (gained / lost, McNemar) | — | 3 / 3, p = 1.0 | 4 / 2, p = 0.69 |
+
+- **The agent fixes the cases it was built for.** The three chain errors with the right code already retrieved but not chosen were right in both runs: the agent compared the lines under the heading with `hts_lookup`. In run 2 a new search with other words also found one of the four codes the single search never retrieves.
+- **More steps also undo right answers.** In run 1 the agent searched up to four times and in two cases moved from heading 8537.10, which the chain had right at 6 digits, to a residual provision (8543.70.9860, "other"). Run 1 also looked up codes from memory before any search (about 20 questions) and never read a ruling.
+- **Run 2 changed the prompt only:** search first, look up only codes seen in the evidence, prefer the most specific heading over residual ones, and check the exact final code. Process adherence went to 100% on all three rules, accuracy rose by 2 cases, and one of the two losses remained. One more out-of-scope product received a chapter 85 code.
+- **Decision: the chain stays.** +4 points with 4 gained and 2 lost is p = 0.69, far from the bar (about 7 gained against at most 1 lost), and it costs 4.6 times as much per question with nearly twice the latency. The test set was not run (rule 9). In these two runs, the steps of tools asked for in the same turn were recorded in the order they finished, and a `get_ruling` could be served if its search finished first (run 1 read no ruling; run 2 read 3, each in a turn after a search). Both were fixed after the runs; the scores do not depend on step order. The runs are [`evals/runs/20261216-141542-rag-agent-dev/`](evals/runs/20261216-141542-rag-agent-dev/) and [`evals/runs/20261216-142750-rag-agent-dev/`](evals/runs/20261216-142750-rag-agent-dev/).
 
 ## Design decisions
 
@@ -476,3 +521,14 @@ uv run python -m tariff_classifier.evaluation retrieval-compare --collection sec
 | Retrieval gate in CI: fail if hit@8 on dev drops more than 1 case below the published result | Recompute the baseline; rerun the LLM on every PR | Search alone is cheap (55 query embeddings) and deterministic enough; 1 case absorbs the query-embedding noise seen in stage 7. It refuses to run if the index was rebuilt since the baseline |
 | `ingestion fetch-rulings` downloads exactly the rulings listed in the index manifest | Share the raw rulings; repeat the browser-seeded collection | Raw rulings name requesters, so they stay out of git; the collection started from searches saved in a browser, which a clone cannot repeat. Fetching numbers already published in a manifest is not enumeration (rule 8) |
 | Provider timeouts and retries are part of the run configuration | Library defaults | Anthropic: 30 s, 2 retries; Voyage query embeddings: 30 s (the library default is 600 s). A timeout changes which questions get an answer, so changing it makes a new run, not the same one |
+| The agent is LangChain's `create_agent` with the answer through `ProviderStrategy` | A hand-written tool loop; LangGraph from scratch; structured output as a tool | `create_agent` is the library's supported agent API: the loop, parallel tool calls and the call-limit middleware come tested. `ProviderStrategy` uses the API's native structured output, the same mechanism as the chain, so both answer in one schema. Checked live on Haiku 5.5 before planning |
+| Three read-only tools: search, HTS lookup, read a ruling | More tools (duty rates, notes, web); a single search tool | They match the chain's error analysis: a second search for the 4 misses, reading the code's lines for the near misses, a whole ruling when a passage is not enough. None can write, so a prompt injection has nothing to change (security table, stages 6 to 9) |
+| A hard limit of 8 model calls and a soft budget of 10 tool calls | One limit only; no limits | Model calls are what costs money and time, so they stop the loop. A tool budget that refuses with a message lets the model still answer with what it has, instead of losing the question |
+| `get_ruling` serves only rulings a search in an earlier turn returned | Any ruling number | The model could ask for ruling numbers it remembers from training. Serving only what a search found keeps every piece of evidence traceable to a search, and makes "rulings grounded" a real check. Excluded rulings are not in the index, so they cannot be served either way |
+| Process adherence (three rules from the steps) instead of tool-choice accuracy | Label the right tool per question | Labels would encode one "correct" path and reward imitating it. The rules check behaviour that any good path has, and need no extra labelling |
+| Adopt the agent only on McNemar p < 0.05 at 6 digits and more cases gained than lost; at most 3 dev runs | Adopt it if its accuracy is higher; tune until it wins | Fixed before the first run, like stage 7's rule. The run cap and the list of what may change between runs keep the dev set from being fitted by repeated tries |
+| A new abstain reason, `step_limit` | Count it as `unparsable` | It is a different failure (the agent ran out of calls, not out of format), and the report should show how often it happens |
+| Cost from a callback ledger of every model call | Add up the messages in the final state | `create_agent` raises on an answer that does not parse, and the messages are lost with the exception. The ledger sees every call as it ends, so a billed question always carries its cost |
+| Parallel tool calls allowed, each counted against the budget | Force one tool per turn | It is the model's default behaviour, and turning it off would change cost and latency. The per-question state is locked (LangChain may run parallel calls on threads), steps keep the order they were asked in, and a `get_ruling` in the same turn as the search that finds its ruling is refused |
+| Stage 9 stopped after 2 of the 3 allowed dev runs; the agent is not adopted and the test set was not run | Use the third run on another prompt change | Run 2 was 4 gained against 2 lost; the bar needs about 7 against 1. A third try would tune the prompt to the dev cases, which is what the run cap exists to prevent |
+| A tool's database or retriever error raises, even after paid calls | Turn it into an abstention | It is infrastructure, not the model's answer: the run records the error class and `--resume` retries the question, so an outage never counts as a wrong answer |

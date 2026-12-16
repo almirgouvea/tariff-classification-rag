@@ -1,6 +1,6 @@
 import pytest
 
-from tariff_classifier.evaluation.scoring import compare, is_correct, score
+from tariff_classifier.evaluation.scoring import compare, is_correct, process_metrics, score
 
 from .cases import case, pred
 
@@ -112,3 +112,43 @@ def test_abstain_reasons_are_counted_by_scope() -> None:
 
 def test_out_of_scope_scoring_ignores_the_reason() -> None:
     assert is_correct(case("N9", None), pred("N9", reason="invalid_code"), 6)
+
+
+CODE = "8516.50.0060"
+
+
+def test_process_rules_from_steps() -> None:
+    cases = [case("N1", CODE), case("N2", CODE), case("N3", CODE)]
+    predictions = {
+        "N1": pred("N1", CODE, steps=("model", "search", "model", "hts_lookup:851650", "model")),
+        "N2": pred("N2", CODE, steps=("model", "hts_lookup:8516", "model")),
+        "N3": pred("N3", CODE, steps=("model", "search", "get_ruling_refused:N1", "model")),
+    }
+    process = process_metrics(cases, predictions)
+    assert process is not None
+    assert (process.searched.k, process.searched.n) == (2, 3)
+    assert (process.verified_code.k, process.verified_code.n) == (2, 3)
+    assert (process.rulings_grounded.k, process.rulings_grounded.n) == (2, 3)
+    assert process.tool_use == {"search": 2, "hts_lookup": 2, "get_ruling": 1}
+    assert process.model_calls_mean == pytest.approx(7 / 3)  # 3 + 2 + 2 model steps
+    assert process.tool_calls_mean == pytest.approx(5 / 3)
+
+
+def test_over_budget_steps_are_not_tool_uses() -> None:
+    steps = ("model", "search", "over_budget:search", "hts_lookup:851650", "model")
+    process = process_metrics([case("N1", CODE)], {"N1": pred("N1", CODE, steps=steps)})
+    assert process is not None
+    assert process.tool_use == {"search": 1, "hts_lookup": 1}
+    assert process.tool_calls_mean == 2
+
+
+def test_hts_lookup_prefix_shorter_than_four_digits_does_not_verify() -> None:
+    steps = ("model", "search", "hts_lookup:85", "model")
+    process = process_metrics([case("N1", CODE)], {"N1": pred("N1", CODE, steps=steps)})
+    assert process is not None
+    assert process.verified_code.k == 0
+
+
+def test_process_metrics_absent_without_steps() -> None:
+    metrics = score([case("N1", CODE)], {"N1": pred("N1", CODE)})
+    assert metrics.process is None

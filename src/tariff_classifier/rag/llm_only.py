@@ -32,14 +32,10 @@ TIMEOUT_S: Final = 30.0
 MAX_RETRIES: Final = 2
 
 
-def build_structured_model(
-    api_key: SecretStr, schema: type[BaseModel] = LlmAnswer
-) -> StructuredModel:
-    """Claude with native structured output: the API returns JSON in the LlmAnswer schema.
-
-    No temperature: this model rejects any value other than the default.
-    """
-    chat = ChatAnthropic(
+def build_chat_model(api_key: SecretStr) -> ChatAnthropic:
+    """Claude Haiku 5.5 as every stage uses it. No temperature: the model rejects any value
+    other than the default."""
+    return ChatAnthropic(
         model=MODEL,
         api_key=api_key,
         effort=EFFORT,
@@ -47,6 +43,13 @@ def build_structured_model(
         timeout=TIMEOUT_S,
         max_retries=MAX_RETRIES,
     )
+
+
+def build_structured_model(
+    api_key: SecretStr, schema: type[BaseModel] = LlmAnswer
+) -> StructuredModel:
+    """Claude with native structured output: the API returns JSON in the LlmAnswer schema."""
+    chat = build_chat_model(api_key)
     structured = chat.with_structured_output(schema, method=STRUCTURED_OUTPUT, include_raw=True)
     # With include_raw=True the output is always the raw/parsed/parsing_error dict, and the
     # model accepts any message list; LangChain's signature types both more loosely.

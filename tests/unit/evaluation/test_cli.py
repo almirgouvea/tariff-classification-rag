@@ -517,7 +517,9 @@ def test_collection_is_refused_for_other_classifiers(
     evals: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
     assert run(evals, "run", "--classifier", "perfect", "--collection", "windows__fake") == 1
-    assert "--collection only applies to rag-vector and rag-api" in capsys.readouterr().err
+    assert (
+        "--collection only applies to rag-vector, rag-api and rag-agent" in capsys.readouterr().err
+    )
 
 
 def test_resume_refuses_a_rebuilt_collection(
@@ -785,6 +787,26 @@ def test_rag_api_refuses_search_flags(
     assert "rag-api serves the chosen configuration: no --search, --rerank or --sources" in err
 
 
+@pytest.mark.parametrize(
+    "flags", [("--search", "hybrid"), ("--rerank", "voyage"), ("--sources", "rulings")]
+)
+def test_cli_refuses_search_flags_for_rag_agent(
+    evals: Path, capsys: pytest.CaptureFixture[str], flags: tuple[str, str]
+) -> None:
+    classifiers = {"rag-agent": _perfect()}
+    argv = ("run", "--classifier", "rag-agent", "--collection", "c", *flags)
+    assert run(evals, *argv, classifiers=classifiers) == 1
+    err = capsys.readouterr().err
+    assert "rag-agent uses the chosen search: no --search, --rerank or --sources" in err
+    assert not (evals / "runs").exists()
+
+
+def test_rag_agent_needs_a_collection(evals: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    classifiers = {"rag-agent": _perfect()}
+    assert run(evals, "run", "--classifier", "rag-agent", classifiers=classifiers) == 1
+    assert "rag-agent needs --collection" in capsys.readouterr().err
+
+
 BOTH_HIT = {"N1": [_hit("8504.40.9580")], "N2": [_hit("8518.30.2000")]}
 
 
@@ -879,3 +901,19 @@ def test_gate_search_failure_hides_message(
     assert gate_run(evals, LeakyFailing()) == 1
     out = capsys.readouterr()
     assert "RuntimeError" in out.err and "LEAK" not in out.out + out.err
+
+
+def test_report_prints_process_lines() -> None:
+    from tariff_classifier.evaluation.cli import _table
+    from tariff_classifier.evaluation.scoring import score
+
+    from .cases import case, pred
+
+    cases = [case("N1", "8516.50.0060")]
+    plain = score(cases, {"N1": pred("N1", "8516.50.0060")})
+    assert "process:" not in _table(plain)
+    steps = ("model", "search", "hts_lookup:851650", "model")
+    with_steps = score(cases, {"N1": pred("N1", "8516.50.0060", steps=steps)})
+    text = _table(with_steps)
+    assert any(line.startswith("process: searched") for line in text.splitlines())
+    assert "tool use: search 1, hts_lookup 1" in text

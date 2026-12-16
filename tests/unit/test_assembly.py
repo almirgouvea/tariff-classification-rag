@@ -13,10 +13,12 @@ from langchain_core.messages import AIMessage, BaseMessage
 from langchain_core.runnables import RunnableConfig, RunnableLambda
 from pydantic import BaseModel, SecretStr
 
-from tariff_classifier.assembly import build_rag_classifier
+from tariff_classifier.agent.prompt import agent_prompt_sha256, tools_sha256
+from tariff_classifier.assembly import agent_config, build_rag_classifier
 from tariff_classifier.config import ProviderSettings
-from tariff_classifier.embeddings import EmbeddingSpec
+from tariff_classifier.embeddings import EMBEDDINGS, EmbeddingSpec
 from tariff_classifier.errors import ConfigurationError
+from tariff_classifier.hts_table import load_hts
 from tariff_classifier.retrieval.vector import StoredCollection
 
 BUILT = datetime(2026, 12, 15, 10, 0, tzinfo=UTC)
@@ -136,3 +138,17 @@ def test_assembled_classifier_abstains_on_an_unreadable_answer(data_dir: Path) -
     )
     # The fake model returns no parsed answer: an abstention, not an exception.
     assert assembled.classifier.answer("a router").classification.abstain_reason == "unparsable"
+
+
+def test_agent_config_identifies_the_run(data_dir: Path) -> None:
+    config = agent_config(STORED, EMBEDDINGS["voyage-4-large"], load_hts(data_dir))
+    assert config["prompt_sha256"] == agent_prompt_sha256()
+    assert config["tools_sha256"] == tools_sha256()
+    assert config["max_model_calls"] == "8" and config["max_tool_calls"] == "10"
+    assert config["max_hts_lines"] == "40"
+    assert config["get_ruling_requires_search"] == "true"
+    assert config["interface"] == "agent"
+    assert config["k"] == "8" and config["sources"] == "all"
+    assert config["embedding_timeout_s"] == "30.0"
+    assert config["collection"] == STORED.name and config["model"] == "claude-haiku-5-5"
+    assert "LEAK" not in json.dumps(config)

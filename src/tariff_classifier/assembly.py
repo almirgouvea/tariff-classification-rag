@@ -1,4 +1,4 @@
-"""The composition root: the vector RAG classifier, built the same way for every caller.
+"""The composition root: the vector RAG classifier and the agent, built alike for every caller.
 
 The evaluation (`evaluation/registry.py`) and the service (`api/`) both build the classifier
 here, so a run "through the API" measures the same system as a direct run. The caller decides
@@ -16,9 +16,13 @@ from typing import Final
 
 import psycopg
 from langchain_core.embeddings import Embeddings
+from langchain_core.language_models import BaseChatModel
 from langchain_core.retrievers import BaseRetriever
 from pydantic import SecretStr
 
+from tariff_classifier.agent.classifier import MAX_MODEL_CALLS, AgentClassifier
+from tariff_classifier.agent.prompt import agent_prompt_sha256, tools_sha256
+from tariff_classifier.agent.tools import MAX_HTS_LINES, MAX_TOOL_CALLS
 from tariff_classifier.config import ProviderSettings
 from tariff_classifier.embeddings import (
     VOYAGE_TIMEOUT_S,
@@ -37,6 +41,7 @@ from tariff_classifier.rag.llm_only import (
     STRUCTURED_OUTPUT,
     TIMEOUT_S,
     StructuredModel,
+    build_chat_model,
     build_structured_model,
 )
 from tariff_classifier.rag.pricing import PRICES
@@ -52,6 +57,7 @@ from tariff_classifier.retrieval.search import (
 )
 from tariff_classifier.retrieval.vector import (
     Connect,
+    RulingReader,
     Sources,
     StoredCollection,
     read_collection,
@@ -62,6 +68,7 @@ K_PROMPT: Final = 8  # chunks in the prompt (the selection metric is hit@8)
 MakeEmbeddings = Callable[[EmbeddingSpec, ProviderSettings], Embeddings]
 BuildModel = Callable[[SecretStr, type[RagAnswer]], StructuredModel]
 ReadCollection = Callable[[psycopg.Connection, str], StoredCollection]
+BuildChat = Callable[[SecretStr], BaseChatModel]
 
 
 def open_retriever(
@@ -207,4 +214,59 @@ def build_rag_classifier(
         session_id=session_id,
         tags=tags,
         build_model=build_model,
+    )
+
+
+def agent_config(stored: StoredCollection, spec: EmbeddingSpec, hts: HtsTable) -> dict[str, str]:
+    """What identifies an agent run: the chosen search, the agent prompt, tools and limits."""
+    return {
+        **rag_config(stored, spec, hts, "all", DEFAULT_SEARCH),
+        "prompt_sha256": agent_prompt_sha256(),
+        "tools_sha256": tools_sha256(),
+        "max_model_calls": str(MAX_MODEL_CALLS),
+        "max_tool_calls": str(MAX_TOOL_CALLS),
+        "max_hts_lines": str(MAX_HTS_LINES),
+        "get_ruling_requires_search": "true",
+        "interface": "agent",
+    }
+
+
+@dataclass(frozen=True)
+class AssembledAgent:
+    classifier: AgentClassifier
+    config: dict[str, str]
+    tracing: Tracing | None
+    close: Callable[[], None]  # flushes pending traces; never raises
+
+
+def make_agent_classifier(
+    settings: ProviderSettings,
+    retriever: BaseRetriever,
+    read_ruling: RulingReader,
+    stored: StoredCollection,
+    spec: EmbeddingSpec,
+    hts: HtsTable,
+    *,
+    session_id: str,
+    tags: Sequence[str],
+    build_chat: BuildChat = build_chat_model,
+) -> AssembledAgent:
+    """The tool-using agent over an open retriever and ruling reader (stage 9)."""
+    if settings.anthropic_api_key is None:
+        raise ConfigurationError("ANTHROPIC_API_KEY is not set: add it to .env")
+    tracing = langfuse_tracing(settings, session_id=session_id, tags=tags)
+    classifier = AgentClassifier(
+        build_chat(settings.anthropic_api_key),
+        retriever=retriever,
+        hts=hts,
+        read_ruling=read_ruling,
+        price=PRICES[MODEL],
+        query_price_per_mtok=spec.price_per_mtok,
+        invoke_config=tracing.config if tracing else None,
+    )
+    return AssembledAgent(
+        classifier=classifier,
+        config=agent_config(stored, spec, hts),
+        tracing=tracing,
+        close=tracing.close if tracing else _nothing,
     )

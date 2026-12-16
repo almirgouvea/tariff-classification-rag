@@ -112,6 +112,18 @@ def _table(metrics: Metrics) -> str:
     if metrics.citations is not None:
         lines.append(f"cited and supported 6-digit    {_pct(metrics.citations.supported_6)}")
         lines.append(f"citation precision 6-digit     {_pct(metrics.citations.precision_6)}")
+    if metrics.process is not None:
+        pm = metrics.process
+        lines.append(
+            f"process: searched {_pct(pm.searched)}, verified code {_pct(pm.verified_code)}, "
+            f"rulings grounded {_pct(pm.rulings_grounded)}"
+        )
+        lines.append(
+            f"model calls mean {pm.model_calls_mean:.1f} (p95 {pm.model_calls_p95:.0f}), "
+            f"tool calls mean {pm.tool_calls_mean:.1f} (p95 {pm.tool_calls_p95:.0f})"
+        )
+        uses = ", ".join(f"{tool} {n}" for tool, n in pm.tool_use.items())
+        lines.append(f"tool use: {uses}")
     if not metrics.complete:
         lines.append("INCOMPLETE: some cases have no answer or failed; they count as wrong")
     return "\n".join(lines)
@@ -149,15 +161,17 @@ def _run(
     runs = evals_dir / "runs"
     if args.classifier not in classifiers:
         raise _Refused(f"unknown classifier {args.classifier}; known: {', '.join(classifiers)}")
-    searching = args.classifier in {"rag-vector", "rag-api"}
+    searching = args.classifier in {"rag-vector", "rag-api", "rag-agent"}
     if searching and args.collection is None:
         raise _Refused(f"{args.classifier} needs --collection")
     if not searching and args.collection is not None:
-        raise _Refused("--collection only applies to rag-vector and rag-api")
+        raise _Refused("--collection only applies to rag-vector, rag-api and rag-agent")
     if args.classifier == "rag-api" and (args.search or args.rerank or args.sources != "all"):
         raise _Refused(
             "rag-api serves the chosen configuration: no --search, --rerank or --sources"
         )
+    if args.classifier == "rag-agent" and (args.search or args.rerank or args.sources != "all"):
+        raise _Refused("rag-agent uses the chosen search: no --search, --rerank or --sources")
     if args.classifier != "rag-vector" and (args.search or args.rerank):
         raise _Refused("--search and --rerank only apply to rag-vector")
     previous: RunInfo | None = None

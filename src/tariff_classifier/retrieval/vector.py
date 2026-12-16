@@ -71,6 +71,36 @@ def chunk_document(row: Sequence[Any], score_key: str) -> Document:
     )
 
 
+_RULING: Final = f"""
+SELECT {CHUNK_COLUMNS}, 0.0 AS distance
+FROM rag.chunks c JOIN rag.documents d ON d.id = c.document_id
+WHERE c.collection = %s AND d.source = 'ruling' AND d.ref = %s
+ORDER BY c.id
+"""
+
+# Every chunk of one ruling, by its number (the agent's get_ruling tool, stage 9).
+RulingReader = Callable[[str], list[Document]]
+
+
+def read_ruling_chunks(conn: psycopg.Connection, collection: str, ref: str) -> list[Document]:
+    """The chunks of ruling `ref` in `collection`, in index order; [] for an unknown ref.
+
+    The number comes from a model's tool call, so it reaches SQL only as a parameter.
+    """
+    rows = conn.execute(_RULING, (collection, ref)).fetchall()
+    return [chunk_document(row, "distance") for row in rows]
+
+
+def ruling_reader(connect: Connect, collection: str) -> RulingReader:
+    """Reads one ruling's chunks per call, on a connection from `connect`."""
+
+    def read(ref: str) -> list[Document]:
+        with connect() as conn:
+            return read_ruling_chunks(conn, collection, ref)
+
+    return read
+
+
 class StoredCollection(BaseModel):
     model_config = ConfigDict(frozen=True)
 

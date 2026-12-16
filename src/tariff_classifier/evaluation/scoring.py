@@ -33,6 +33,7 @@ class Prediction(BaseModel):
     latency_s: float
     error: str | None = None
     abstain_reason: AbstainReason | None = None
+    steps: tuple[str, ...] = ()
 
     @property
     def abstained(self) -> bool:
@@ -79,6 +80,25 @@ class Metrics(BaseModel):
     latency_median_s: float | None
     latency_p95_s: float | None
     citations: CitationMetrics | None = None
+    process: "ProcessMetrics | None" = None
+
+
+class ProcessMetrics(BaseModel):
+    """Process adherence of a tool-using classifier, from the steps it recorded (stage 9).
+
+    The three rules are rates over the in-scope cases answered with steps: it searched, it
+    checked the final code with hts_lookup (a prefix of 4+ digits of that code), and it opened
+    no ruling a search had not returned. Call counts cover every prediction with steps.
+    """
+
+    searched: Rate
+    verified_code: Rate
+    rulings_grounded: Rate
+    model_calls_mean: float
+    model_calls_p95: float
+    tool_calls_mean: float
+    tool_calls_p95: float
+    tool_use: dict[str, int]
 
 
 class PairRow(BaseModel):
@@ -204,6 +224,60 @@ def score(
         citations=(
             score_citations(cases, predictions, ruling_codes) if ruling_codes is not None else None
         ),
+        process=process_metrics(cases, predictions),
+    )
+
+
+_TOOLS = ("search", "hts_lookup", "get_ruling")
+
+
+def _tool(step: str) -> str | None:
+    """The tool a step used: a refused get_ruling still counts; over_budget does not."""
+    name = step.split(":", 1)[0]
+    if name == "get_ruling_refused":
+        return "get_ruling"
+    return name if name in _TOOLS else None
+
+
+def _verified(steps: Sequence[str], code: str) -> bool:
+    digits = code.replace(".", "")
+    prefixes = [s.split(":", 1)[1] for s in steps if s.startswith("hts_lookup:")]
+    return any(len(p) >= 4 and digits.startswith(p) for p in prefixes)
+
+
+def process_metrics(
+    cases: Sequence[EvalCase], predictions: Mapping[str, Prediction]
+) -> ProcessMetrics | None:
+    """The process rules and call counts, or None when no prediction recorded steps."""
+    with_steps = [p for c in cases if (p := predictions.get(c.id)) is not None and p.steps]
+    if not with_steps:
+        return None
+    answered = [
+        p
+        for c in cases
+        if c.kind == "in_scope"
+        and (p := predictions.get(c.id)) is not None
+        and p.steps
+        and p.code is not None
+    ]
+    model_calls = [float(p.steps.count("model")) for p in with_steps]
+    tool_calls = [float(sum(_tool(s) is not None for s in p.steps)) for p in with_steps]
+    uses = Counter(t for p in with_steps for s in p.steps if (t := _tool(s)) is not None)
+    return ProcessMetrics(
+        searched=rate_of(sum("search" in p.steps for p in answered), len(answered)),
+        verified_code=rate_of(
+            sum(_verified(p.steps, p.code) for p in answered if p.code is not None),
+            len(answered),
+        ),
+        rulings_grounded=rate_of(
+            sum(not any(s.startswith("get_ruling_refused:") for s in p.steps) for p in answered),
+            len(answered),
+        ),
+        model_calls_mean=statistics.fmean(model_calls),
+        model_calls_p95=_p95(model_calls),
+        tool_calls_mean=statistics.fmean(tool_calls),
+        tool_calls_p95=_p95(tool_calls),
+        tool_use={t: uses[t] for t in _TOOLS if uses[t]},
     )
 
 
