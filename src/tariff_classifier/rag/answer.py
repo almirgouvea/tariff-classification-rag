@@ -73,12 +73,17 @@ def read_answer[A: BaseModel](
     return resolve_code(code, valid_codes), parsed, cost
 
 
+def normalize_ruling(number: str) -> str:
+    """A ruling number as the index stores it: "ny n345316 " -> "N345316"."""
+    return number.strip().upper().removeprefix("NY ").strip()
+
+
 def valid_citations(raw: Sequence[str], retrieved: Sequence[str]) -> tuple[str, ...]:
     """The cited rulings that were retrieved, normalized, in the model's order, once each."""
     allowed = set(retrieved)
     kept: list[str] = []
     for citation in raw:
-        number = citation.strip().upper().removeprefix("NY ").strip()
+        number = normalize_ruling(citation)
         if number in allowed and number not in kept:
             kept.append(number)
     return tuple(kept)

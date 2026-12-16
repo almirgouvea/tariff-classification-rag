@@ -38,14 +38,15 @@ chapter 85, set code to null. When the product belongs in chapter 85, always giv
 USER_TEMPLATE = "<product_description>\n{description}\n</product_description>"
 
 
-def _escape(text: str) -> str:
+def escape(text: str) -> str:
+    """Angle brackets escaped, so data cannot close or open a tag."""
     return text.replace("<", "&lt;").replace(">", "&gt;")
 
 
 def build_messages(description: str) -> list[BaseMessage]:
     return [
         SystemMessage(content=SYSTEM_PROMPT),
-        HumanMessage(content=USER_TEMPLATE.format(description=_escape(description))),
+        HumanMessage(content=USER_TEMPLATE.format(description=escape(description))),
     ]
 
 
@@ -85,7 +86,7 @@ CHUNK_TEMPLATE = '<chunk ref="{ref}" source="{source}" codes="{codes}">\n{text}\
 
 
 def _attribute(value: object) -> str:
-    return _escape(str(value)).replace('"', "&quot;")
+    return escape(str(value)).replace('"', "&quot;")
 
 
 def _chunk(document: Document) -> str:
@@ -94,16 +95,21 @@ def _chunk(document: Document) -> str:
         ref=_attribute(meta.get("ref", "")),
         source=_attribute(meta.get("source", "")),
         codes=_attribute(", ".join(meta.get("codes", []))),
-        text=_escape(document.page_content),
+        text=escape(document.page_content),
     )
 
 
+def format_chunks(documents: Sequence[Document]) -> str:
+    """Each passage in its escaped <chunk> tag, as the RAG prompt and the agent's tools show it."""
+    return "".join(_chunk(document) for document in documents)
+
+
 def build_rag_messages(description: str, documents: Sequence[Document]) -> list[BaseMessage]:
-    chunks = "".join(_chunk(document) for document in documents)
+    chunks = format_chunks(documents)
     return [
         SystemMessage(content=RAG_SYSTEM_PROMPT),
         HumanMessage(
-            content=RAG_USER_TEMPLATE.format(description=_escape(description), chunks=chunks)
+            content=RAG_USER_TEMPLATE.format(description=escape(description), chunks=chunks)
         ),
     ]
 

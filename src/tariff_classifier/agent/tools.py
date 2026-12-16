@@ -1,0 +1,162 @@
+"""The agent's three tools (stage 9): search the index, look up the HTS, read one ruling.
+
+All three only read public data: the search index (rulings and HTS lines, already redacted)
+and the local HTS file. Whatever they return goes back to the model as data inside a tag,
+escaped like the RAG prompt's passages, so a ruling that says "ignore your instructions"
+cannot close the tag or pose as an instruction (CLAUDE.md security rules).
+
+Each question gets its own QuestionState: the rulings its searches returned (the only ones
+get_ruling serves and the only ones it may cite), the steps taken, and the tool budget. The
+model may call tools in parallel, which LangChain runs on threads, so the state takes a lock.
+A retriever or database error is infrastructure: it propagates, and the run retries the case.
+"""
+
+import threading
+from collections.abc import Iterable
+from typing import Final
+
+from langchain_core.retrievers import BaseRetriever
+from langchain_core.tools import BaseTool, tool
+
+from tariff_classifier.hts_table import HtsTable
+from tariff_classifier.rag.answer import normalize_ruling
+from tariff_classifier.rag.prompt import escape, format_chunks
+from tariff_classifier.retrieval.vector import RulingReader
+from tariff_classifier.tokens import estimate_tokens
+
+MAX_TOOL_CALLS: Final = 10
+MAX_HTS_LINES: Final = 40
+MAX_QUERY_CHARS: Final = 1000
+BUDGET_MESSAGE: Final = "tool budget used: give your final answer now"
+SEARCH_FIRST: Final = "not available: search first"
+
+SEARCH_DESCRIPTION: Final = (
+    "Search the index of US Customs (CBP) rulings and HTS chapter 85 lines. Returns the 8 "
+    "closest passages, each with its ruling number or HTS code. Write the query as a product "
+    "description (1 to 1000 characters); start with the product description you were given."
+)
+HTS_LOOKUP_DESCRIPTION: Final = (
+    "List the HTS chapter 85 lines whose code starts with a prefix of 4 to 10 digits (dots "
+    "allowed, for example 8516.50): code, description and general duty rate. Use it to check "
+    "that a code exists and to compare the lines under a heading before answering."
+)
+GET_RULING_DESCRIPTION: Final = (
+    "Read every passage of one ruling (for example N345316): description, analysis and "
+    "holding. Only rulings that an earlier search in this question returned are available."
+)
+TOOL_DESCRIPTIONS: Final = {
+    "search": SEARCH_DESCRIPTION,
+    "hts_lookup": HTS_LOOKUP_DESCRIPTION,
+    "get_ruling": GET_RULING_DESCRIPTION,
+}
+
+
+class QuestionState:
+    """What one question's tools have done; never shared between questions."""
+
+    def __init__(self) -> None:
+        self._lock = threading.Lock()
+        self.steps: list[str] = []
+        self.seen_rulings: list[str] = []
+        self.tool_calls = 0
+        self.query_tokens = 0
+
+    def add_step(self, step: str) -> None:
+        with self._lock:
+            self.steps.append(step)
+
+    def take_budget(self, tool_name: str) -> bool:
+        """Count one tool call; False, recording over_budget, once the budget is used."""
+        with self._lock:
+            if self.tool_calls >= MAX_TOOL_CALLS:
+                self.steps.append(f"over_budget:{tool_name}")
+                return False
+            self.tool_calls += 1
+            return True
+
+    def see(self, refs: Iterable[str]) -> None:
+        with self._lock:
+            for ref in refs:
+                if ref not in self.seen_rulings:
+                    self.seen_rulings.append(ref)
+
+    def has_seen(self, ref: str) -> bool:
+        with self._lock:
+            return ref in self.seen_rulings
+
+    def add_query_tokens(self, tokens: int) -> None:
+        with self._lock:
+            self.query_tokens += tokens
+
+
+def _digits(code: str) -> str:
+    return code.strip().replace(".", "").replace(" ", "")
+
+
+def _format_dotted(digits: str) -> str:
+    parts = [digits[:4], digits[4:6], digits[6:]]
+    return ".".join(p for p in parts if p)
+
+
+def make_tools(
+    state: QuestionState,
+    *,
+    retriever: BaseRetriever,
+    hts: HtsTable,
+    read_ruling: RulingReader,
+) -> list[BaseTool]:
+    """search, hts_lookup and get_ruling, bound to one question's state."""
+
+    @tool("search", description=SEARCH_DESCRIPTION)
+    def search(query: str) -> str:
+        if not state.take_budget("search"):
+            return BUDGET_MESSAGE
+        text = query.strip()
+        if not text or len(text) > MAX_QUERY_CHARS:
+            return f"invalid query: write 1 to {MAX_QUERY_CHARS} characters"
+        documents = retriever.invoke(text)
+        state.add_query_tokens(estimate_tokens(text))
+        state.see(
+            str(d.metadata.get("ref", ""))
+            for d in documents
+            if d.metadata.get("source") == "ruling"
+        )
+        state.add_step("search")
+        return f"<search_results>\n{format_chunks(documents)}</search_results>"
+
+    @tool("hts_lookup", description=HTS_LOOKUP_DESCRIPTION)
+    def hts_lookup(code: str) -> str:
+        if not state.take_budget("hts_lookup"):
+            return BUDGET_MESSAGE
+        digits = _digits(code)
+        if not digits.isascii() or not digits.isdigit() or not 4 <= len(digits) <= 10:
+            return "invalid code: give 4 to 10 digits, for example 8516.50"
+        if not digits.startswith("85"):
+            return "outside chapter 85: this assistant covers chapter 85 only"
+        state.add_step(f"hts_lookup:{digits}")
+        matches = sorted(k for k in hts.entries if k.startswith(digits))
+        if not matches:
+            return f"no HTS chapter 85 line starts with {escape(_format_dotted(digits))}"
+        lines = []
+        for key in matches[:MAX_HTS_LINES]:
+            entry = hts.entries[key]
+            rate = entry.general_rate or "-"
+            lines.append(f"{entry.code} | {escape(entry.description)} | {escape(rate)}")
+        more = len(matches) - MAX_HTS_LINES
+        if more > 0:
+            lines.append(f"... {more} more, use a longer prefix")
+        return "<hts_lines>\n" + "\n".join(lines) + "\n</hts_lines>"
+
+    @tool("get_ruling", description=GET_RULING_DESCRIPTION)
+    def get_ruling(number: str) -> str:
+        if not state.take_budget("get_ruling"):
+            return BUDGET_MESSAGE
+        ref = normalize_ruling(number)
+        if not state.has_seen(ref):
+            state.add_step(f"get_ruling_refused:{escape(ref)}")
+            return SEARCH_FIRST
+        documents = read_ruling(ref)
+        state.add_step(f"get_ruling:{ref}")
+        return f'<ruling number="{escape(ref)}">\n{format_chunks(documents)}</ruling>'
+
+    return [search, hts_lookup, get_ruling]
