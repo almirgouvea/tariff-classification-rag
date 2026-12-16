@@ -2,12 +2,15 @@
 
 import json
 import traceback
+import warnings
 from typing import Any, ClassVar
 
 import pytest
 import requests
 from langchain_core.messages import AIMessage, BaseMessage
 from langchain_core.runnables import RunnableLambda
+from langchain_nvidia_ai_endpoints import ChatNVIDIA
+from langchain_nvidia_ai_endpoints._common import _NVIDIABaseClient
 from pydantic import SecretStr
 
 from tariff_classifier.config import ProviderSettings
@@ -132,3 +135,46 @@ def test_build_nvidia_model_sets_limits(monkeypatch: pytest.MonkeyPatch) -> None
     assert response_format["json_schema"]["schema"] == RagAnswer.model_json_schema()
     assert isinstance(structured.invoke([])["parsed"], RagAnswer)
     assert "LEAK" not in json.dumps(response_format)
+
+
+@pytest.mark.parametrize("model_id", NVIDIA_IDS)
+def test_catalog_models_are_known_to_the_nvidia_client(
+    model_id: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # An unknown model makes ChatNVIDIA list the provider's models over the network when it
+    # is built; a known one does not, and still posts to the standard chat URL.
+    def listed(self: object) -> list[object]:
+        raise AssertionError("the client listed the provider's models")
+
+    monkeypatch.setattr(_NVIDIABaseClient, "available_models", property(listed))
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        chat = ChatNVIDIA(model=model_id, api_key="nvapi-test")
+    client = chat._client
+    assert client.infer_path.format(base_url=client.base_url) == (
+        "https://integrate.api.nvidia.com/v1/chat/completions"
+    )
+
+
+def _raises(error: Exception) -> RunnableLambda[list[BaseMessage], AIMessage]:
+    def fail(messages: list[BaseMessage]) -> AIMessage:
+        raise error
+
+    return RunnableLambda(fail)
+
+
+def test_nvidia_http_error_keeps_only_its_status() -> None:
+    # ChatNVIDIA raises a bare Exception whose message starts with "[status] title" and may
+    # echo the request; only the status survives (rule 7), so a retired model (410) can be
+    # told from rate limiting (429) in predictions.jsonl.
+    error = Exception("[410] Gone\nmodel retired; request had key nvapi-LEAK-9")
+    with pytest.raises(models.ProviderHTTPError) as excinfo:
+        nvidia_structured(_raises(error), RagAnswer).invoke([])
+    assert excinfo.value.status_code == 410
+    assert "LEAK" not in "".join(traceback.format_exception(excinfo.value))
+
+
+def test_other_provider_errors_are_not_rewritten() -> None:
+    error = requests.ConnectionError("connection reset")
+    with pytest.raises(requests.ConnectionError):
+        nvidia_structured(_raises(error), RagAnswer).invoke([])

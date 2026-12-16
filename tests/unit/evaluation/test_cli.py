@@ -572,13 +572,25 @@ def test_resume_with_another_model_is_refused(
     argv = ["run", "--classifier", "rag-vector", "--collection", "windows__fake"]
     first = {"rag-vector": _rag_model(fail_on="N2")}
     assert run(evals, *argv, "--model", "qwen/qwen4-35b-a3b", classifiers=first) == 1
-    run_json = _json(evals / "runs" / "20261209-120000-rag-vector-dev" / "run.json")
-    assert run_json["config"]["model"] == "qwen/qwen4-35b-a3b"
     capsys.readouterr()
     run_id = "20261209-120000-rag-vector-dev"
     again = {"rag-vector": _rag_model()}
-    assert run(evals, *argv, "--resume", run_id, classifiers=again) == 1
-    assert "changed config" in capsys.readouterr().err
+    other = "nvidia/nemotron-3.5-lightning-30b-a3b"
+    assert run(evals, *argv, "--model", other, "--resume", run_id, classifiers=again) == 1
+    assert f"run {run_id} used model qwen/qwen4-35b-a3b" in capsys.readouterr().err
+
+
+def test_resume_without_model_keeps_the_runs_model(
+    evals: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    argv = ["run", "--classifier", "rag-vector", "--collection", "windows__fake"]
+    first = {"rag-vector": _rag_model(fail_on="N2")}
+    assert run(evals, *argv, "--model", "qwen/qwen4-35b-a3b", classifiers=first) == 1
+    run_id = "20261209-120000-rag-vector-dev"
+    again = {"rag-vector": _rag_model()}
+    assert run(evals, *argv, "--resume", run_id, classifiers=again) == 0
+    run_json = _json(evals / "runs" / run_id / "run.json")
+    assert run_json["config"]["model"] == "qwen/qwen4-35b-a3b"
 
 
 class Failing(BaseRetriever):

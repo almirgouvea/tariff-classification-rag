@@ -377,3 +377,15 @@ def test_nvidia_model_missing_key_is_a_run_error_without_secrets(data_dir: Path)
     assert "NVIDIA_API_KEY" in str(excinfo.value)
     assert opened == []  # no database connection before the keys are checked
     assert "LEAK" not in "".join(traceback.format_exception(excinfo.value))
+
+
+def test_nvidia_model_setup_error_is_a_run_error_without_secrets(data_dir: Path) -> None:
+    def broken(spec: ModelSpec, settings: ProviderSettings, schema: type[RagAnswer]) -> Any:
+        raise Exception("[401] Unauthorized\nkey nvapi-LEAK-4 was rejected")
+
+    settings = _settings(anthropic=None).model_copy(update={"nvidia_api_key": SecretStr(NVIDIA)})
+    factory = make_rag_vector(lambda: settings, _never, _fake_open(_stored()), build_other=broken)
+    with pytest.raises(RunError) as excinfo:
+        factory(replace(_context(data_dir), model=NEMOTRON))
+    assert str(excinfo.value) == "model setup failed (Exception)"
+    assert "LEAK" not in "".join(traceback.format_exception(excinfo.value))

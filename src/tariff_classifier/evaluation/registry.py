@@ -241,20 +241,26 @@ def make_rag_vector(
             tags.append(search.variant)
         if model.model_id != DEFAULT_MODEL:
             tags.append(model.model_id)
-        assembled = assembly.make_classifier(
-            settings,
-            retriever,
-            stored,
-            spec,
-            hts,
-            sources=context.sources,
-            search=search,
-            session_id=context.run_id,
-            tags=tags,
-            build_model=build_model,
-            model=model,
-            build_other=build_other,
-        )
+        try:
+            assembled = assembly.make_classifier(
+                settings,
+                retriever,
+                stored,
+                spec,
+                hts,
+                sources=context.sources,
+                search=search,
+                session_id=context.run_id,
+                tags=tags,
+                build_model=build_model,
+                model=model,
+                build_other=build_other,
+            )
+        except ConfigurationError as error:
+            raise RunError(str(error)) from None
+        except Exception as error:
+            # A provider client can fail while it is built; its message may echo the request.
+            raise RunError(f"model setup failed ({type(error).__name__})") from None
         if assembled.tracing is None:
             print("Langfuse keys not set: running without traces", file=sys.stderr)
         return Classifier(assembled.classifier, assembled.config, assembled.close)

@@ -7,12 +7,14 @@ counts and the stop reason, so `nvidia_structured` asks for strict JSON-schema o
 and parses the answer, returning the same raw/parsed/parsing_error dict as the Claude path.
 """
 
+import re
 from dataclasses import dataclass
 from typing import Any, Final, Literal
 
 from langchain_core.messages import BaseMessage
-from langchain_core.runnables import Runnable, RunnableLambda
-from langchain_nvidia_ai_endpoints import ChatNVIDIA
+from langchain_core.runnables import Runnable, RunnableConfig, RunnableLambda
+from langchain_nvidia_ai_endpoints import ChatNVIDIA, Model, register_model
+from langchain_nvidia_ai_endpoints._statics import lookup_model
 from pydantic import BaseModel, ValidationError
 
 from tariff_classifier.config import ProviderSettings
@@ -33,7 +35,11 @@ Provider = Literal["anthropic", "nvidia"]
 
 @dataclass(frozen=True)
 class ModelSpec:
-    """One model as a run uses it; every field but the key goes into run.json."""
+    """One model as a run uses it.
+
+    run.json gets every field; `provider` and `price_note` only for models other than the
+    default, so the default's configuration stays what it was before stage 10.
+    """
 
     model_id: str
     provider: Provider
@@ -82,6 +88,38 @@ MODELS: Final[dict[str, ModelSpec]] = {
 }
 
 
+# A model missing from the library's table makes ChatNVIDIA list the provider's models over
+# the network each time it is built. Registered with the standard chat path, it is not.
+for _spec in MODELS.values():
+    if _spec.provider == "nvidia" and lookup_model(_spec.model_id) is None:
+        register_model(
+            Model(
+                id=_spec.model_id,
+                model_type="chat",
+                client="ChatNVIDIA",
+                endpoint="{base_url}/chat/completions",
+                supports_structured_output=True,
+            )
+        )
+
+
+class ProviderHTTPError(Exception):
+    """A provider HTTP error reduced to its status: the message may echo the request."""
+
+    def __init__(self, status_code: int) -> None:
+        super().__init__(f"provider returned HTTP {status_code}")
+        self.status_code = status_code
+
+
+_STATUS = re.compile(r"\[(\d{3})\] ")
+
+
+def _http_status(error: Exception) -> int | None:
+    """The status of ChatNVIDIA's HTTP errors: a bare Exception starting "[status] title"."""
+    match = _STATUS.match(str(error)) if type(error) is Exception else None
+    return int(match.group(1)) if match else None
+
+
 def _text(message: BaseMessage) -> str:
     """The answer text: a string, or the text blocks of a list, joined."""
     if isinstance(message.content, str):
@@ -111,7 +149,16 @@ def nvidia_structured(
             return {"raw": message, "parsed": None, "parsing_error": error}
         return {"raw": message, "parsed": parsed, "parsing_error": None}
 
-    return chat | RunnableLambda(parse)
+    def call(messages: list[BaseMessage], config: RunnableConfig) -> BaseMessage:
+        try:
+            return chat.invoke(messages, config)
+        except Exception as error:
+            status = _http_status(error)
+            if status is None:
+                raise
+            raise ProviderHTTPError(status) from None
+
+    return RunnableLambda(call) | RunnableLambda(parse)
 
 
 def build_nvidia_model(

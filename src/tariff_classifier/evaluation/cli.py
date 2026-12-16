@@ -155,6 +155,16 @@ def _cases_for(evals_dir: Path, info: RunInfo) -> list[EvalCase]:
     return load_cases(path)
 
 
+def _model_for(args: argparse.Namespace, previous: RunInfo | None) -> str:
+    """The model to run: --model, else on --resume the run's own, else the default."""
+    if args.classifier != "rag-vector":
+        return DEFAULT_MODEL
+    used = previous.config.get("model") if previous is not None else None
+    if args.model is not None and used is not None and args.model != used:
+        raise _Refused(f"run {previous.run_id if previous else ''} used model {used}")
+    return args.model or used or DEFAULT_MODEL
+
+
 def _run(
     args: argparse.Namespace,
     data_dir: Path,
@@ -220,7 +230,7 @@ def _run(
         collection=args.collection,
         sources=args.sources,
         search=_search_spec(args),
-        model=args.model or DEFAULT_MODEL,
+        model=_model_for(args, previous),
     )
     classifier = classifiers[args.classifier](context)
     try:
