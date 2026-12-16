@@ -1,0 +1,32 @@
+{
+  "run_id": "20261216-025029-rag-api-dev",
+  "classifier": "rag-api",
+  "config": {
+    "model": "claude-haiku-5-5",
+    "effort": "medium",
+    "max_tokens": "4096",
+    "structured_output": "json_schema",
+    "prompt_sha256": "37a4d30f75f3",
+    "hts_sha256": "f1451cfe71d2",
+    "price_input_per_mtok": "0.1",
+    "price_output_per_mtok": "0.5",
+    "collection": "sections__voyage-4-large",
+    "collection_inputs_sha256": "d0b7c9c71618f01266df27c47e41a56268faaf82b6816b6497654c869a6b81c4",
+    "collection_built_at": "2026-12-15T19:35:24.597061+00:00",
+    "embedding_model": "voyage-4-large",
+    "query_price_per_mtok": "0.12",
+    "k": "8",
+    "sources": "all",
+    "timeout_s": "30.0",
+    "max_retries": "2",
+    "interface": "http"
+  },
+  "config_sha256": "396b0065d7503146d2d3779b22942c291f1198fa5d479421063fd255afb2c4ee",
+  "set_name": "dev",
+  "set_sha256": "034ea708871c661851c71ed4822033db9511a4a001633fc1237fd972f4226473",
+  "commit": "cfdcc537fe86760326bf5932d4d82ebe80181fdc",
+  "dirty": false,
+  "started_at": "2026-12-16T02:50:29.920497Z",
+  "finished_at": "2026-12-16T02:54:27.619982Z",
+  "n_cases": 55
+}

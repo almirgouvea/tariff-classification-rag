@@ -207,7 +207,30 @@ uv run uvicorn tariff_classifier.api.app:app   # http://127.0.0.1:8000, docs at 
 
 Logs hold the request id, status, outcome, cost, latency and the description's length, never its text; errors are logged as an exception class only. The 200, 503 and 500 answers from `/classify` carry an `X-Request-ID` header that matches the log line.
 
-Example (an invented product, not from the evaluation sets): recorded at the end of stage 8.
+Example with an invented product (not from the evaluation sets), recorded at the end of stage 8:
+
+```bash
+curl -s -X POST http://127.0.0.1:8000/classify -H "Content-Type: application/json" \
+  -d '{"description": "Wireless in-ear headphones sold as a pair with a charging case. Each earbud has a small speaker driver, a microphone for phone calls and a Bluetooth 5.3 radio; they play music and take calls from a paired smartphone."}'
+```
+
+```json
+{
+  "request_id": "bffdc4c19aaa4218b67fc16ef069a0cd",
+  "code": "8518.30.2000",
+  "abstained": false,
+  "abstain_reason": null,
+  "hts": {
+    "description": "Microphones and stands therefor; loudspeakers, [...]; headphones and earphones, whether or not combined with a microphone, [...] > Headphones and earphones, whether or not combined with a microphone, and sets consisting of a microphone and one or more loudspeakers: > Other",
+    "general_rate": "Free"
+  },
+  "citations": [],
+  "cost_usd": 0.00090598,
+  "latency_ms": 5734
+}
+```
+
+The citation list is empty here: citations are kept only when the cited ruling was among the retrieved chunks, and this answer cited none that were. The example is shown as it came back, not picked.
 
 ### Try it without keys
 
@@ -221,13 +244,13 @@ CI also runs `tests/integration/test_api.py`: a small collection with fake embed
 
 1. `uv sync` and `cp .env.example .env`; a free Supabase project with `vector` enabled (see [Building the search index](#building-the-search-index)) as `DATABASE_URL`.
 2. `uv run python -m tariff_classifier.sources fetch-hts`. It takes the current HTS revision, which may differ from the one used here.
-3. `uv run python -m tariff_classifier.ingestion fetch-rulings`: downloads the 256 indexed rulings listed in `data/manifest/rulings.csv`, one request per second (about 5 minutes), and reports any whose metadata differs from the manifest.
+3. `uv run python -m tariff_classifier.ingestion fetch-rulings`: downloads the 260 index candidates listed in `data/manifest/rulings.csv` (the build then refuses 4 for personal data, leaving 256), one request per second (about 5 minutes), and reports any whose metadata differs from the manifest.
 4. `uv run python -m tariff_classifier.ingestion build --chunking sections --embedding voyage-4-large --yes`. Voyage's first 200M tokens are free and the index uses about 0.3M, but the account needs a payment method on file, or it is limited to 3 requests a minute. Keys from voyageai.com (rather than MongoDB Atlas) also need `VOYAGE_BASE_URL=https://api.voyageai.com/v1`.
 5. `READER_DB_PASSWORD` in `.env`, then `ingestion create-reader`, then `READER_DATABASE_URL` in `.env` (above).
 6. `uv run uvicorn tariff_classifier.api.app:app` and a `curl` like the example.
 7. Optional: `uv run python -m tariff_classifier.evaluation run --classifier rag-vector --collection sections__voyage-4-large` on dev, to compare with the published numbers.
 
-`git diff data/manifest` afterwards shows how your copy differs from the published one (HTS revision, index counts and hashes). What was verified where: step 3 was run by the author into an empty folder; steps 4 to 6 are covered in CI by the integration test above with fake embeddings and a fake model; nobody has run the whole path with real keys on a fresh machine.
+`git diff data/manifest` afterwards shows how your copy differs from the published one (HTS revision, index counts and hashes). What was verified where: step 3 was run by the author into an empty folder (260 fetched, 0 not found, 0 with metadata different from the manifest); steps 4 to 6 are covered in CI by the integration test above with fake embeddings and a fake model; nobody has run the whole path with real keys on a fresh machine.
 
 ### Evaluations in CI
 
@@ -254,7 +277,7 @@ Each stage ends with something working. No improvement is accepted without a num
 | 5 ✅ | Ingestion pipeline: extract, split by document structure, embed | Chunks per section, rulings refused for personal data |
 | 6 ✅ | Vector RAG, comparing 2 embedding models and 2 chunking strategies | Retrieval hit@k and MRR, accuracy, cost, citation quality |
 | 7 ✅ | Hybrid search and reranking | Seven search variants paired against the vector search; accuracy of the finalist |
-| 8 | FastAPI service, failure handling, evals in GitHub Actions | Cost and latency per question |
+| 8 ✅ | FastAPI service, failure handling, evals in GitHub Actions | Cost and latency per question |
 | 9 | LangChain agent with 3 tools | Does the agent beat the chain? Tool choice accuracy |
 | 10 | Second model provider, plus a free open-weight model | Claude vs. OpenAI vs. an open-weight model (NVIDIA Nemotron): accuracy, cost, latency |
 | 11 | MCP server exposing the tools | Works in an MCP client |
@@ -271,7 +294,10 @@ Filled in as each stage is measured. Choices within a stage are compared on the 
 | LLM only, Claude Haiku 5.5 (baseline) | 46% [33.0–59.6] | 42% [29.4–55.8] | 32% [20.8–45.8] | — | 42% | $0.0004 | 4.5 s median, 6.5 s p95 |
 | Vector RAG: sections, voyage-4-large, 8 chunks (stage 6) | 80% [67.0–88.8] | 78% [64.8–87.2] | 74% [60.4–84.1] | 50% [36.6–63.4] | 6% | $0.0008 | 5.0 s median, 7.8 s p95 |
 | Hybrid search + Voyage rerank (stage 7) | not run on test: no gain on dev (see below) | | | | | | |
+| Vector RAG via the API (stage 8), **dev** | 84% [71.5–91.7] | 80% [67.0–88.8] | 76% [62.6–85.7] | 48% [34.8–61.5] | 8% | $0.0007 | 4.0 s median, 6.8 s p95 |
 | Agent with tools | | | | | | | |
+
+The stage-8 row is on **dev**, not test: it checks that the service serves the measured system, not a new configuration (rule 9). The `rag-api` classifier sends each dev case through the real app (validation, serialization, error handling, the pool on the read-only role) in process. Against the stage-6 `rag-vector` dev run (82% at 6 digits), it answered 1 case more and 2 cases fewer correctly: 80%, McNemar p = 1.0, the run-to-run noise of the model. The same day the retrieval gate, on the read-only role, matched the published search exactly (hit@8 46/50, MRR 0.702).
 
 ### How the numbers are measured
 
