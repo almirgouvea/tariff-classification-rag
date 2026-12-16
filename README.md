@@ -302,7 +302,7 @@ Claude Desktop (`claude_desktop_config.json`):
 
 Keep keys in `.env`. Do not pass them with `claude mcp add -e` or an `env` block: the client would store them in its own configuration file. `.mcp.json` is gitignored so that a project-scoped configuration is not committed by mistake.
 
-`search` and `classify` share the API's limits (`API_RATE_PER_MINUTE` per tool, `API_DAILY_QUESTIONS` in total). Failures reach the client as `unavailable: try again later` or `internal error (request id ...)`. The log, on stderr, holds the exception class and the request id, never the message, the description or the query. Stdout carries only the protocol.
+`search` and `classify` share the API's limits (`API_RATE_PER_MINUTE` per tool, `API_DAILY_QUESTIONS` in total). The counts live in the server process, as in the API: restarting the server, or running several clients that each start their own server, starts new counts, so the daily limit is not a spending ceiling. Failures reach the client as `unavailable: try again later` or `internal error (request id ...)`. The server's log, on stderr, holds the exception class and the request id, never the message, the description or the query. Libraries' INFO lines are kept off stderr, because Voyage logs a provider's error detail at that level. Stdout carries only the protocol. With Langfuse configured, `classify` is traced like an API request.
 
 Checked at the end of stage 11 with a real client: Claude Code in non-interactive mode, run with a temporary MCP configuration that held no keys and with Claude Haiku as the client's model. The tool calls and results, shortened:
 

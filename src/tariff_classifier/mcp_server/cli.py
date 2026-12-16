@@ -24,10 +24,7 @@ def _serve_stdio(server: MCPServer) -> None:
 
 
 def configure_logging() -> None:
-    if not log.handlers:
-        handler = logging.StreamHandler(sys.stderr)
-        handler.setFormatter(logging.Formatter("%(levelname)-9s %(message)s"))
-        log.addHandler(handler)
+    """The server's own lines at INFO, through the root handler MCPServer sets up on stderr."""
     log.setLevel(logging.INFO)
 
 
@@ -53,8 +50,20 @@ def main(
     except ConfigurationError as error:
         print(f"error: {error}", file=sys.stderr)
         return 1
+    except Exception as error:
+        # The class only: an unexpected message could echo a key or the database URL (rule 7).
+        print(f"error: the server could not start ({type(error).__name__})", file=sys.stderr)
+        return 1
+    status = 0
     try:
         serve(create_server(service))
+    except Exception as error:
+        print(f"error: the server stopped ({type(error).__name__})", file=sys.stderr)
+        status = 1
     finally:
-        service.close()
-    return 0
+        try:
+            service.close()
+        except Exception as error:
+            print(f"error: closing failed ({type(error).__name__})", file=sys.stderr)
+            status = 1
+    return status

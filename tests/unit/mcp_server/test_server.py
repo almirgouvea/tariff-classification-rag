@@ -27,6 +27,8 @@ from tariff_classifier.api.limits import RateLimiter
 from tariff_classifier.api.response import build_response
 from tariff_classifier.api.service import Service
 from tariff_classifier.mcp_server.server import (
+    CLASSIFY_DESCRIPTION,
+    GET_RULING_MCP_DESCRIPTION,
     INSTRUCTIONS,
     INVALID_DESCRIPTION,
     INVALID_RULING,
@@ -67,7 +69,8 @@ def test_lists_four_read_only_tools() -> None:
     descriptions = {t.name: t.description for t in listed.tools}
     assert descriptions["search"] == SEARCH_DESCRIPTION
     assert descriptions["hts_lookup"] == HTS_LOOKUP_DESCRIPTION
-    assert descriptions["get_ruling"] == GET_RULING_DESCRIPTION
+    assert descriptions["get_ruling"] == GET_RULING_MCP_DESCRIPTION
+    assert descriptions["classify"] == CLASSIFY_DESCRIPTION
     for t in listed.tools:
         assert t.annotations is not None
         assert t.annotations.read_only_hint is True
@@ -198,3 +201,37 @@ def test_logs_never_hold_the_description_or_query(caplog: pytest.LogCaptureFixtu
     call(srv, "search", {"query": "query-xyz"})
     assert "classify" in caplog.text
     assert "secret-product-xyz" not in caplog.text and "query-xyz" not in caplog.text
+
+
+def test_descriptions_fit_the_mcp_tools() -> None:
+    # MCP's get_ruling has no search-first gate, unlike the agent's (whose text is unchanged).
+    assert "earlier search" in GET_RULING_DESCRIPTION
+    assert "earlier search" not in GET_RULING_MCP_DESCRIPTION
+    assert "any ruling in the index" in GET_RULING_MCP_DESCRIPTION
+    assert "8- or 10-digit code" in CLASSIFY_DESCRIPTION
+
+
+class Exploding:
+    @property
+    def metadata(self) -> Any:
+        raise RuntimeError(SECRET)
+
+    page_content = "x"
+
+
+class ExplodingTable(type(table())):  # type: ignore[misc]
+    def entry(self, code: Any) -> Any:
+        raise RuntimeError(SECRET)
+
+
+def test_formatting_failures_are_generic(caplog: pytest.LogCaptureFixture) -> None:
+    caplog.set_level(logging.DEBUG)
+    srv = server(fake_service(search=lambda q: [Exploding()]), new_id=lambda: "id7")  # type: ignore[list-item]
+    result = call(srv, "search", {"query": "a router"})
+    assert result.is_error and "internal error (request id id7)" in text(result)
+    base = table()
+    hts = ExplodingTable(codes=base.codes, sha256=base.sha256, entries=base.entries)
+    srv = server(replace(fake_service(), hts=hts), new_id=lambda: "id8")
+    result = call(srv, "classify", {"description": "a router"})
+    assert result.is_error and "internal error (request id id8)" in text(result)
+    assert "SECRET" not in caplog.text and "Traceback" not in caplog.text
