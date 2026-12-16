@@ -4,7 +4,7 @@
 
 A RAG assistant that suggests the tariff classification of an imported product and **cites the customs rulings that support it**, so an analyst can check the answer before the goods ship.
 
-> **Status:** stage 10 of 12 is done. Vector RAG over 256 chapter 85 rulings and the HTS scores 78% at 6 digits on the test set (42% for the LLM alone), and it runs as a local FastAPI service on a read-only database role. A tool-using agent scored 86% on dev against the chain's 82%, a gain within noise at 4.6 times the cost, so the chain stays. Two free open-weight models in the same pipeline tie or trail Claude Haiku on dev (82% and 78% against 82%) at 4 to 10 times the latency, so Haiku stays. See the [results](#results) and the [roadmap](#roadmap).
+> **Status:** stage 11 of 12 is done. Vector RAG over 256 chapter 85 rulings and the HTS scores 78% at 6 digits on the test set (42% for the LLM alone), and it runs as a local FastAPI service on a read-only database role. A tool-using agent scored 86% on dev against the chain's 82%, a gain within noise at 4.6 times the cost, so the chain stays. Two free open-weight models in the same pipeline tie or trail Claude Haiku on dev (82% and 78% against 82%) at 4 to 10 times the latency, so Haiku stays. The service also runs as a local MCP server, so MCP clients such as Claude Code can use it. See the [results](#results) and the [roadmap](#roadmap).
 
 ## The problem
 
@@ -106,6 +106,8 @@ flowchart LR
 
     subgraph Online["Online (stages 4, 6 to 8)"]
         API["api<br/>FastAPI"] --> UC["rag<br/>classify_product use case"]
+        MCP["mcp_server<br/>stdio (stage 11)"] --> UC
+        MCP --> RET
         UC --> RET["retrieval<br/>hybrid search + rerank<br/>(BaseRetriever)"]
         UC --> LLM["LLM<br/>(BaseChatModel: Claude, or open-weight via NVIDIA)"]
         UC --> TAR["TariffLookup<br/>(own Protocol)"]
@@ -126,6 +128,7 @@ flowchart LR
 | `retrieval` | Search as a LangChain `BaseRetriever`, on a read-only connection. Since stage 6: exact cosine search over one collection in pgvector. Since stage 7: Postgres full-text search, hybrid search (reciprocal rank fusion) and reranking (NVIDIA or Voyage), composed from one search spec shared by the evaluation and the classifier | Generate answers |
 | `rag` | The use case: retrieve → prompt → LLM → validate output → attach citations and disclaimer. Since stage 4: the LLM-only classifier, its prompt, the answer schema and the check that a code exists in the HTS, cost from token counts, optional Langfuse tracing. Since stage 6: the vector RAG classifier, its separate prompt and the citation check. Since stage 10: a catalog of models (Claude Haiku 5.5 and two open-weight models through NVIDIA) and one reader of stop reasons for both API formats | Know which database is behind retrieval |
 | `agent` (stage 9) | A tool-using agent (`create_agent`) with three read-only tools: `search`, `hts_lookup` and `get_ruling`. Per-question state, a hard limit on model calls and a soft budget on tool calls; records each step for the process metrics | Write anything; serve rulings it has not found |
+| `mcp_server` (stage 11) | The four read-only tools (`classify`, `search`, `hts_lookup`, `get_ruling`) over stdio for MCP clients, on the API's service and read-only role | Write anything; print to stdout, which carries the protocol |
 | `api` (stage 8) | HTTP: input validation, rate limits, generic error responses, the duty rate looked up in the local HTS, citations with the retrieved passages. Refuses to start on a database role that can write | Hold business rules |
 | `assembly` (stage 8) | The composition root: builds the search, model, prompt and HTS table once, for both the evaluation and the API, so they serve the same system | Answer questions itself |
 | `evalset` | Build the dev and test sets from the collected rulings | Score anything |
@@ -263,6 +266,46 @@ The test set never runs in CI: `evaluation run --set test` refuses when `GITHUB_
 
 This repository configures no GitHub secrets, so both jobs print a warning and skip their paid steps, and the weekly schedule is commented out. To run them on a fork, add the repository secrets `READER_DATABASE_URL` (the read-only role, never the owner's URL), `VOYAGE_API_KEY`, `ANTHROPIC_API_KEY` and optionally `LANGFUSE_PUBLIC_KEY`, `LANGFUSE_SECRET_KEY` and `LANGFUSE_BASE_URL`, then uncomment the schedule. GitHub disables scheduled workflows after 60 days without repository activity.
 
+## Use it from an MCP client (stage 11)
+
+The same service also runs as a local [MCP](https://modelcontextprotocol.io) server, so an MCP client such as Claude Code or Claude Desktop can use it. The client starts the server and talks to it over stdio, so no port is opened. Every tool is read-only.
+
+| Tool | Does | Paid call |
+| :---- | :---- | :---- |
+| `classify(description)` | The answer `POST /classify` gives: the code or an abstention, the HTS line and duty rate, and the cited rulings with their retrieved passages | Claude Haiku 5.5 plus one query embedding (about $0.0007) |
+| `search(query)` | The 8 closest passages from the index (rulings and HTS lines), the agent's `search` tool | One Voyage query embedding |
+| `hts_lookup(code)` | The HTS chapter 85 lines under a 4- to 10-digit prefix, with duty rates | None (local HTS file) |
+| `get_ruling(number)` | Every passage of one indexed ruling | None (database read) |
+
+`classify` gives the measured answer. The other three let the client's own model do the research, but that model's accuracy has not been measured here. Unlike in the agent, `get_ruling` serves any ruling in the index, not only ones that an earlier search returned. An MCP session has no question boundary, and every indexed ruling is public and redacted. The evaluation rulings are never in the index.
+
+The server needs the same setup as the API: the index, the read-only role and, in `.env`, `READER_DATABASE_URL`, `ANTHROPIC_API_KEY` and `VOYAGE_API_KEY`. The client runs the server from the repository folder, and the server reads `.env` there, so no key goes into the client's configuration.
+
+Claude Code:
+
+```bash
+claude mcp add tariff-classifier -- uv --directory /path/to/this/repo run python -m tariff_classifier.mcp_server
+```
+
+Claude Desktop (`claude_desktop_config.json`):
+
+```json
+{
+  "mcpServers": {
+    "tariff-classifier": {
+      "command": "uv",
+      "args": ["--directory", "/path/to/this/repo", "run", "python", "-m", "tariff_classifier.mcp_server"]
+    }
+  }
+}
+```
+
+Keep keys in `.env`. Do not pass them with `claude mcp add -e` or an `env` block: the client would store them in its own configuration file. `.mcp.json` is gitignored so that a project-scoped configuration is not committed by mistake.
+
+`search` and `classify` share the API's limits (`API_RATE_PER_MINUTE` per tool, `API_DAILY_QUESTIONS` in total). Failures reach the client as `unavailable: try again later` or `internal error (request id ...)`. The log, on stderr, holds the exception class and the request id, never the message, the description or the query. Stdout carries only the protocol.
+
+Without keys, `uv run pytest tests/unit/mcp_server` runs the four tools through an in-memory MCP client and a real stdio session over a fake service. CI also runs `tests/integration/test_mcp_server.py` against the Compose Postgres through the read-only role.
+
 ## Roadmap
 
 Each stage ends with something working. No improvement is accepted without a number in the results table.
@@ -280,7 +323,7 @@ Each stage ends with something working. No improvement is accepted without a num
 | 8 ✅ | FastAPI service, failure handling, evals in GitHub Actions | Cost and latency per question |
 | 9 ✅ | LangChain agent with 3 tools | Does the agent beat the chain? Process adherence (searched, verified the code, rulings grounded) |
 | 10 ✅ | Second model provider: Claude vs. two open-weight model families (Nemotron, Qwen) via NVIDIA | Accuracy, tokens and latency per question |
-| 11 | MCP server exposing the tools | Works in an MCP client |
+| 11 ✅ | MCP server exposing the tools | Works in an MCP client |
 | 12 | Demo, write-up and video | — |
 
 ## Results
@@ -590,3 +633,9 @@ uv run python -m tariff_classifier.evaluation run --classifier rag-vector \
 | Generous limits for free models: 16,384 output tokens, 300 s, no retries | Haiku's limits; calibrate with a paid-for run | They are reasoning models (about 1,200 to 1,700 output tokens in the probe); tight limits would turn thinking into abstentions. No retries, so the run shows how often the trial endpoint fails |
 | One dev run per model, the stage-6 rule (McNemar p < 0.05 and more gained than lost) | Several runs and the best one | The question is whether the system depends on its model, not how far a model can be tuned; one run per model keeps the dev set from being fitted |
 | OpenAI left out, with the place it would plug in documented | Open an account for the comparison | No key, and the NVIDIA API already uses OpenAI's format: adding OpenAI is a catalog entry, a provider with its key check and a `ChatOpenAI` builder |
+| Official MCP Python SDK 2.x (`MCPServer`) | FastMCP 2 as a separate package; LangChain's MCP adapters | It is the reference implementation of the protocol and ships an in-memory client for tests. LangChain's adapters connect an agent to MCP servers as a client; they do not build a server |
+| stdio transport, local only | Streamable HTTP | The client starts the server itself, so there is no port, login or public endpoint to secure. Publishing is a stage 12 decision |
+| `classify` exposed beside the three research tools | Only the agent's three tools; only `classify` | `classify` returns the answer that was measured (78% at 6 digits on test). The research tools let any client's model work with the same index, which is the reason to offer MCP at all |
+| `get_ruling` serves any indexed ruling, with no "search first" gate | Keep the agent's gate | The gate keeps the agent's citations grounded within one question; an MCP session has no question boundary. Every indexed ruling is public and redacted, and the evaluation rulings are never indexed |
+| Every tool catches its own errors and returns a generic message | Let the SDK report exceptions | The SDK would log the full traceback, which can contain the database URL or a key (rule 7). The client gets "unavailable" or an internal error with a request id; the log gets the exception class |
+| The tool logic shared with the agent as stateless functions | A second copy for MCP | The agent and the MCP tools return the same text, so the agent's runs stay comparable and a fix lands in both |
