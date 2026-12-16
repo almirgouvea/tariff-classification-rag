@@ -20,7 +20,7 @@ from pathlib import Path
 
 import psycopg
 from langchain_core.embeddings import Embeddings
-from pydantic import ValidationError
+from pydantic import SecretStr, ValidationError
 
 from tariff_classifier.config import Settings
 from tariff_classifier.db import DatabaseUnhealthyError, ExtensionMissingError, check_health
@@ -44,8 +44,10 @@ from tariff_classifier.ingestion.manifest import (
     write_manifest,
 )
 from tariff_classifier.ingestion.store import (
+    READER_ROLE,
     CollectionInfo,
     apply_schema,
+    create_reader_role,
     rebuild_collection,
     searchable_counts,
 )
@@ -94,6 +96,16 @@ def migrate_database(url: str) -> dict[str, tuple[int, int]]:
         return searchable_counts(conn)
 
 
+def create_reader_on_database(url: str, password: SecretStr) -> int:
+    try:
+        conn = psycopg.connect(url, autocommit=True, connect_timeout=10)
+    except psycopg.Error:
+        # libpq's message can echo part of the URL (rule 7).
+        raise IngestError(UNREACHABLE) from None
+    with conn:
+        return create_reader_role(conn, password)
+
+
 def _ask(prompt: str) -> bool:
     return input(prompt).strip().lower() in {"y", "yes"}
 
@@ -112,6 +124,10 @@ def _parser() -> argparse.ArgumentParser:
     build.add_argument("--yes", action="store_true", help="do not ask before a paid build")
     schema = commands.add_parser("apply-schema", help="apply schema.sql to DATABASE_URL")
     schema.add_argument("--yes", action="store_true", help="do not ask before writing")
+    reader = commands.add_parser(
+        "create-reader", help="create or update the read-only role the service connects with"
+    )
+    reader.add_argument("--yes", action="store_true", help="do not ask before writing")
     return parser
 
 
@@ -172,6 +188,31 @@ def _apply_schema(
         return 1
     for collection, (searchable, total) in counts.items():
         print(f"{collection}: {searchable}/{total} chunks searchable by text")
+    return 0
+
+
+def _create_reader(
+    args: argparse.Namespace,
+    *,
+    load_settings: Callable[[], Settings],
+    create_reader: Callable[[str, SecretStr], int],
+    confirm: Callable[[str], bool],
+) -> int:
+    settings = load_settings()
+    if settings.reader_db_password is None:
+        print("READER_DB_PASSWORD is not set: add it to .env", file=sys.stderr)
+        return 2
+    prompt = f"Create or update the role {READER_ROLE} in the database in DATABASE_URL? [y/N] "
+    if not args.yes and not confirm(prompt):
+        print("stopped: nothing was written", file=sys.stderr)
+        return 1
+    try:
+        tables = create_reader(settings.database_url, settings.reader_db_password)
+    except psycopg.Error as error:
+        # Server and libpq messages can echo connection details: the class name only.
+        print(f"database error ({type(error).__name__}); the role is unchanged", file=sys.stderr)
+        return 1
+    print(f"role {READER_ROLE} ready: SELECT on {tables} tables in rag")
     return 0
 
 
@@ -299,9 +340,14 @@ def main(
     now: Callable[[], datetime] = _now,
     clock: Callable[[], float] = time.monotonic,
     migrate: Callable[[str], dict[str, tuple[int, int]]] = migrate_database,
+    create_reader: Callable[[str, SecretStr], int] = create_reader_on_database,
 ) -> int:
     args = _parser().parse_args(argv)
     try:
+        if args.command == "create-reader":
+            return _create_reader(
+                args, load_settings=load_settings, create_reader=create_reader, confirm=confirm
+            )
         if args.command == "apply-schema":
             return _apply_schema(
                 args, load_settings=load_settings, migrate=migrate, confirm=confirm

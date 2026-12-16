@@ -336,3 +336,74 @@ def test_apply_schema_database_error_leaks_nothing(
     assert code == 1
     assert "OperationalError" in out.err
     assert SECRET not in out.out + out.err
+
+
+READER_PW = "reader-pw-123"
+
+
+def test_create_reader_prints_the_tables_granted(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    seen: list[str] = []
+
+    def create(url: str, password: SecretStr) -> int:
+        seen.append(password.get_secret_value())
+        return 3
+
+    code = main(
+        ["create-reader", "--yes"],
+        data_dir=tmp_path,
+        evals_dir=tmp_path,
+        load_settings=lambda: settings(reader_db_password=SecretStr(READER_PW)),
+        create_reader=create,
+        confirm=boom,
+    )
+    out = capsys.readouterr()
+    assert code == 0 and seen == [READER_PW]
+    assert "role classifier_reader ready: SELECT on 3 tables in rag" in out.out
+    assert READER_PW not in out.out + out.err
+
+
+def test_create_reader_asks_before_writing(tmp_path: Path) -> None:
+    code = main(
+        ["create-reader"],
+        data_dir=tmp_path,
+        evals_dir=tmp_path,
+        load_settings=lambda: settings(reader_db_password=SecretStr(READER_PW)),
+        create_reader=boom,
+        confirm=lambda _prompt: False,
+    )
+    assert code == 1
+
+
+def test_create_reader_needs_password(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    code = main(
+        ["create-reader", "--yes"],
+        data_dir=tmp_path,
+        evals_dir=tmp_path,
+        load_settings=settings,
+        create_reader=boom,
+    )
+    assert code == 2
+    assert "READER_DB_PASSWORD is not set: add it to .env" in capsys.readouterr().err
+
+
+def test_create_reader_error_hides_password_and_url(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    import psycopg
+
+    def failing(url: str, password: SecretStr) -> int:
+        raise psycopg.OperationalError(f"failed for {READER_PW} at postgres:{SECRET}@host")
+
+    code = main(
+        ["create-reader", "--yes"],
+        data_dir=tmp_path,
+        evals_dir=tmp_path,
+        load_settings=lambda: settings(reader_db_password=SecretStr(READER_PW)),
+        create_reader=failing,
+    )
+    out = capsys.readouterr()
+    assert code == 1
+    assert "database error (OperationalError)" in out.err
+    assert READER_PW not in out.out + out.err and SECRET not in out.out + out.err
