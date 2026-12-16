@@ -287,3 +287,52 @@ def test_build_embeds_with_the_pace_of_the_spec(
     data, evals = make_data(tmp_path)
     assert run_build(data, evals, []) == 0
     assert seen["batch_size"] == 2 and seen["pause_s"] == 0.5
+
+
+def test_apply_schema_prints_counts_per_collection(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    code = main(
+        ["apply-schema", "--yes"],
+        data_dir=tmp_path,
+        evals_dir=tmp_path,
+        load_settings=settings,
+        migrate=lambda _url: {"sections__voyage-4-large": (1633, 1633)},
+        confirm=boom,
+    )
+    out = capsys.readouterr().out
+    assert code == 0
+    assert "sections__voyage-4-large: 1633/1633 chunks searchable by text" in out
+
+
+def test_apply_schema_asks_first(tmp_path: Path) -> None:
+    code = main(
+        ["apply-schema"],
+        data_dir=tmp_path,
+        evals_dir=tmp_path,
+        load_settings=settings,
+        migrate=boom,
+        confirm=lambda _prompt: False,
+    )
+    assert code == 1
+
+
+def test_apply_schema_database_error_leaks_nothing(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    import psycopg
+
+    def failing(_url: str) -> dict[str, tuple[int, int]]:
+        raise psycopg.OperationalError(f"connection failed: password={SECRET}")
+
+    code = main(
+        ["apply-schema", "--yes"],
+        data_dir=tmp_path,
+        evals_dir=tmp_path,
+        load_settings=settings,
+        migrate=failing,
+    )
+    out = capsys.readouterr()
+    assert code == 1
+    assert "OperationalError" in out.err
+    assert SECRET not in out.out + out.err

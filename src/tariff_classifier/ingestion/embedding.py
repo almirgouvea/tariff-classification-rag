@@ -27,11 +27,11 @@ from pydantic import BaseModel, ConfigDict
 
 from tariff_classifier.config import Settings
 from tariff_classifier.ingestion.errors import IngestError
+from tariff_classifier.providers import VOYAGE_BASE_URL as VOYAGE_BASE_URL
 
 BATCH_SIZE: Final = 32
 PAUSE_S: Final = 1.6
 RETRIES: Final = 3
-VOYAGE_BASE_URL: Final = "https://ai.mongodb.com/v1"
 
 
 class EmbeddingSpec(BaseModel):

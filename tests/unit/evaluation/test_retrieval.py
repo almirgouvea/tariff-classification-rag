@@ -1,4 +1,5 @@
 from datetime import UTC, datetime
+from pathlib import Path
 from typing import Any
 
 import pytest
@@ -9,13 +10,17 @@ from tariff_classifier.evaluation.retrieval import (
     CaseRank,
     RetrievalMetrics,
     RetrievalResult,
+    compare_ranks,
     first_hit,
     rank_case,
     rank_results,
     score_retrieval,
     select_finalists,
+    select_variant,
 )
 from tariff_classifier.evaluation.scoring import rate_of
+from tariff_classifier.evaluation.stats import mcnemar_p
+from tariff_classifier.retrieval.search import SearchSpec
 
 from .cases import case
 
@@ -136,3 +141,73 @@ def test_same_collection_with_another_filter_is_another_configuration() -> None:
 
 def test_no_results_no_finalists() -> None:
     assert select_finalists([]) == []
+
+
+def variant(name: str, hit8: int, mrr: float = 0.5, hit1: int = 10) -> RetrievalResult:
+    spec = SearchSpec.parse(name)
+    return res("c", hit8, mrr, hit1).model_copy(
+        update={"search": spec.search, "rerank": spec.rerank}
+    )
+
+
+def test_stage6_result_files_still_load() -> None:
+    path = Path("evals/retrieval/sections__voyage-4-large__all.json")
+    result = RetrievalResult.model_validate_json(path.read_text(encoding="utf-8"))
+    assert result.variant == "vector" and result.rerank_model is None
+
+
+def test_nothing_above_vector_selects_none() -> None:
+    assert (
+        select_variant([variant("vector", 46), variant("hybrid", 46), variant("fts", 40)]) is None
+    )
+
+
+def test_best_variant_above_vector_is_selected() -> None:
+    chosen = select_variant(
+        [variant("vector", 46), variant("hybrid", 47), variant("vector+nvidia", 46, mrr=0.8)]
+    )
+    assert chosen is not None and chosen.variant == "hybrid"
+
+
+def test_tied_candidates_go_to_the_simpler_variant() -> None:
+    chosen = select_variant(
+        [
+            variant("vector", 46),
+            variant("hybrid+voyage", 46, 0.8),
+            variant("vector+nvidia", 46, 0.8),
+        ]
+    )
+    assert chosen is not None and chosen.variant == "vector+nvidia"
+
+
+def test_select_variant_needs_one_vector_result() -> None:
+    with pytest.raises(ValueError, match="vector"):
+        select_variant([variant("hybrid", 46)])
+    with pytest.raises(ValueError, match="vector"):
+        select_variant([variant("vector", 46), variant("vector", 45)])
+
+
+def ranked(name: str, ranks: list[int | None]) -> RetrievalResult:
+    cases = [
+        CaseRank(id=f"C{i}", rank_6=r, rank_4=r, source="ruling" if r else None, support="5+")
+        for i, r in enumerate(ranks, start=1)
+    ]
+    return variant(name, 46).model_copy(update={"cases": cases})
+
+
+def test_compare_ranks_counts_moves() -> None:
+    comparison = compare_ranks(ranked("vector", [1, 3, None, 2]), ranked("hybrid", [1, 1, 4, 5]))
+    assert (comparison.a, comparison.b) == ("vector", "hybrid")
+    assert comparison.improved == ["C2", "C3"] and comparison.worsened == ["C4"]
+    assert comparison.same == 1
+    assert comparison.sign_p == mcnemar_p(2, 1)
+    assert comparison.hit_8 == (0, 1, mcnemar_p(0, 1))
+    assert comparison.hit_1 == (0, 1, mcnemar_p(0, 1))
+
+
+def test_compare_ranks_refuses_different_cases() -> None:
+    with pytest.raises(ValueError, match="same cases"):
+        compare_ranks(ranked("vector", [1, 2]), ranked("hybrid", [1]))
+    other_set = ranked("hybrid", [1, 2]).model_copy(update={"set_sha256": "t"})
+    with pytest.raises(ValueError, match="dev set"):
+        compare_ranks(ranked("vector", [1, 2]), other_set)

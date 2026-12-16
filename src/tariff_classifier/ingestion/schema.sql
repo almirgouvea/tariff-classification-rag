@@ -47,6 +47,14 @@ ALTER TABLE rag.chunks ADD CONSTRAINT chunks_section_check
 
 CREATE INDEX IF NOT EXISTS chunks_collection_idx ON rag.chunks (collection);
 
+-- Full-text search (stage 7). Generated from the chunk text, so builds need no change and
+-- existing rows are filled when the column is added. The english configuration stems words
+-- ("chargers" -> "charger") and drops stopwords; rulings and HTS lines are in English.
+ALTER TABLE rag.chunks ADD COLUMN IF NOT EXISTS tsv tsvector
+    GENERATED ALWAYS AS (to_tsvector('english', text)) STORED;
+
+CREATE INDEX IF NOT EXISTS chunks_tsv_idx ON rag.chunks USING gin (tsv);
+
 -- Supabase exposes the anon and authenticated roles through its Data API. Nothing in rag is
 -- meant for them, so take away whatever they were granted, now and for future tables.
 DO $$

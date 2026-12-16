@@ -13,6 +13,7 @@ from tariff_classifier.ingestion.store import (
     apply_schema,
     collection_counts,
     rebuild_collection,
+    searchable_counts,
 )
 
 pytestmark = pytest.mark.integration
@@ -142,3 +143,18 @@ def test_public_roles_cannot_read_or_write(conn: psycopg.Connection) -> None:
             (role, role),
         ).fetchone()
         assert row == (False, False)
+
+
+def test_existing_rows_get_tsv_after_apply_schema(conn: psycopg.Connection) -> None:
+    rebuild_collection(conn, info("t_tsv", 3), DOCS, vectors(DOCS, 3), frozenset())
+    conn.execute("ALTER TABLE rag.chunks DROP COLUMN IF EXISTS tsv")
+    apply_schema(conn)
+    apply_schema(conn)
+    counts = searchable_counts(conn)
+    assert counts["t_tsv"][0] == counts["t_tsv"][1] > 0
+    row = conn.execute(
+        "SELECT text FROM rag.chunks WHERE collection = %s "
+        "AND tsv @@ plainto_tsquery('english', 'chargers')",
+        ("t_tsv",),
+    ).fetchone()
+    assert row is not None and "charger" in row[0]

@@ -8,6 +8,7 @@ from tariff_classifier.ingestion.chunking import ChunkDraft
 from tariff_classifier.ingestion.corpus import DocumentDraft
 from tariff_classifier.ingestion.store import CollectionInfo, apply_schema, rebuild_collection
 from tariff_classifier.retrieval.errors import RetrievalError
+from tariff_classifier.retrieval.fulltext import PgFullTextRetriever
 from tariff_classifier.retrieval.vector import PgVectorRetriever, Sources, connect_readonly
 from tests.unit.ingestion.fakes import HashEmbedding
 
@@ -153,3 +154,46 @@ def test_connection_is_read_only(url: str) -> None:
         pytest.raises(psycopg.errors.ReadOnlySqlTransaction),
     ):
         conn.execute("DELETE FROM rag.collections WHERE name = 'nothing'")
+
+
+def fulltext(url: str, *, k: int = 3, sources: Sources = "all") -> PgFullTextRetriever:
+    return PgFullTextRetriever(
+        connect=lambda: connect_readonly(url), collection="t_retrieval", k=k, sources=sources
+    )
+
+
+def test_fulltext_matches_stemmed_words(url: str) -> None:
+    first = fulltext(url).invoke("chargers")[0]
+    assert first.page_content == "alpha charger"
+    assert first.metadata["ref"] == "N300001" and first.metadata["text_rank"] > 0
+    assert "distance" not in first.metadata
+
+
+def test_fulltext_uses_or_between_terms(url: str) -> None:
+    texts = [d.page_content for d in fulltext(url).invoke("alpha zebra quokka")]
+    assert texts == ["alpha charger"]
+
+
+def test_fulltext_ranks_more_matching_terms_first(url: str) -> None:
+    texts = [d.page_content for d in fulltext(url).invoke("gamma lamp alpha")]
+    assert texts[:2] == ["gamma lamp", "alpha charger"]
+
+
+def test_fulltext_stays_in_its_collection(url: str) -> None:
+    refs = {d.metadata["ref"] for d in fulltext(url, k=10).invoke("alpha charger")}
+    assert "N399999" not in refs
+
+
+def test_fulltext_rulings_only_skips_hts(url: str) -> None:
+    assert fulltext(url, sources="rulings").invoke("delta converter") == []
+    assert fulltext(url).invoke("delta converter")[0].metadata["source"] == "hts"
+
+
+def test_stopword_question_returns_nothing(url: str) -> None:
+    assert fulltext(url).invoke("the of and") == []
+
+
+def test_tsquery_syntax_in_the_question_is_harmless(url: str) -> None:
+    question = "alpha's & | ! :* <-> ( \\ ; -- ' charger"
+    texts = [d.page_content for d in fulltext(url).invoke(question)]
+    assert "alpha charger" in texts
