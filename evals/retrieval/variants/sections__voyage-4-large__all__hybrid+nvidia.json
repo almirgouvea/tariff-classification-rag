@@ -1,0 +1,436 @@
+{
+  "collection": "sections__voyage-4-large",
+  "sources": "all",
+  "k": 10,
+  "embedding_model": "voyage-4-large",
+  "inputs_sha256": "d0b7c9c71618f01266df27c47e41a56268faaf82b6816b6497654c869a6b81c4",
+  "built_at": "2026-12-15T19:35:24.597061Z",
+  "set_sha256": "034ea708871c661851c71ed4822033db9511a4a001633fc1237fd972f4226473",
+  "commit": "992ee1348874c0a2426bfb6d61b2674779d0df2e",
+  "metrics": {
+    "n": 50,
+    "hit_6": {
+      "1": {
+        "k": 22,
+        "n": 50,
+        "rate": 0.44,
+        "low": 0.3116198721023534,
+        "high": 0.5769421319985648
+      },
+      "5": {
+        "k": 41,
+        "n": 50,
+        "rate": 0.82,
+        "low": 0.6920368054529739,
+        "high": 0.902299172675462
+      },
+      "8": {
+        "k": 44,
+        "n": 50,
+        "rate": 0.88,
+        "low": 0.7619492111337642,
+        "high": 0.9438247628937535
+      },
+      "10": {
+        "k": 45,
+        "n": 50,
+        "rate": 0.9,
+        "low": 0.7863950966521162,
+        "high": 0.956524876008429
+      }
+    },
+    "mrr_6": 0.5940555555555556,
+    "hit_5_heading": {
+      "k": 44,
+      "n": 50,
+      "rate": 0.88,
+      "low": 0.7619492111337642,
+      "high": 0.9438247628937535
+    },
+    "hit_8_by_source": {
+      "ruling": 24,
+      "hts": 20
+    },
+    "hit_8_by_support": {
+      "0": {
+        "k": 2,
+        "n": 2,
+        "rate": 1.0,
+        "low": 0.34237195288961925,
+        "high": 1.0
+      },
+      "1-4": {
+        "k": 11,
+        "n": 13,
+        "rate": 0.8461538461538461,
+        "low": 0.5776482949136899,
+        "high": 0.9567427368172621
+      },
+      "5+": {
+        "k": 31,
+        "n": 35,
+        "rate": 0.8857142857142857,
+        "low": 0.7404820521187976,
+        "high": 0.9546489414551025
+      }
+    }
+  },
+  "cases": [
+    {
+      "id": "N345316",
+      "rank_6": 1,
+      "rank_4": 1,
+      "source": "hts",
+      "support": "0"
+    },
+    {
+      "id": "N345342",
+      "rank_6": 2,
+      "rank_4": 2,
+      "source": "hts",
+      "support": "5+"
+    },
+    {
+      "id": "N347241",
+      "rank_6": 2,
+      "rank_4": 2,
+      "source": "hts",
+      "support": "5+"
+    },
+    {
+      "id": "N347753",
+      "rank_6": 1,
+      "rank_4": 1,
+      "source": "ruling",
+      "support": "5+"
+    },
+    {
+      "id": "N348142",
+      "rank_6": 1,
+      "rank_4": 1,
+      "source": "hts",
+      "support": "1-4"
+    },
+    {
+      "id": "N348388",
+      "rank_6": 2,
+      "rank_4": 2,
+      "source": "ruling",
+      "support": "5+"
+    },
+    {
+      "id": "N348693",
+      "rank_6": 1,
+      "rank_4": 1,
+      "source": "hts",
+      "support": "5+"
+    },
+    {
+      "id": "N348752",
+      "rank_6": 6,
+      "rank_4": 1,
+      "source": "hts",
+      "support": "1-4"
+    },
+    {
+      "id": "N349718",
+      "rank_6": 2,
+      "rank_4": 1,
+      "source": "hts",
+      "support": "1-4"
+    },
+    {
+      "id": "N350689",
+      "rank_6": 1,
+      "rank_4": 1,
+      "source": "ruling",
+      "support": "1-4"
+    },
+    {
+      "id": "N350913",
+      "rank_6": 1,
+      "rank_4": 1,
+      "source": "hts",
+      "support": "1-4"
+    },
+    {
+      "id": "N351474",
+      "rank_6": 6,
+      "rank_4": 6,
+      "source": "hts",
+      "support": "5+"
+    },
+    {
+      "id": "N352297",
+      "rank_6": 5,
+      "rank_4": 5,
+      "source": "ruling",
+      "support": "5+"
+    },
+    {
+      "id": "N352322",
+      "rank_6": 1,
+      "rank_4": 1,
+      "source": "hts",
+      "support": "5+"
+    },
+    {
+      "id": "N352330",
+      "rank_6": 1,
+      "rank_4": 1,
+      "source": "hts",
+      "support": "5+"
+    },
+    {
+      "id": "N352818",
+      "rank_6": 2,
+      "rank_4": 2,
+      "source": "ruling",
+      "support": "5+"
+    },
+    {
+      "id": "N352979",
+      "rank_6": 2,
+      "rank_4": 2,
+      "source": "ruling",
+      "support": "5+"
+    },
+    {
+      "id": "N353063",
+      "rank_6": 1,
+      "rank_4": 1,
+      "source": "ruling",
+      "support": "5+"
+    },
+    {
+      "id": "N353978",
+      "rank_6": 1,
+      "rank_4": 1,
+      "source": "ruling",
+      "support": "5+"
+    },
+    {
+      "id": "N354210",
+      "rank_6": 1,
+      "rank_4": 1,
+      "source": "ruling",
+      "support": "5+"
+    },
+    {
+      "id": "N355229",
+      "rank_6": 1,
+      "rank_4": 1,
+      "source": "hts",
+      "support": "5+"
+    },
+    {
+      "id": "N355496",
+      "rank_6": 2,
+      "rank_4": 2,
+      "source": "ruling",
+      "support": "5+"
+    },
+    {
+      "id": "N356379",
+      "rank_6": 1,
+      "rank_4": 1,
+      "source": "hts",
+      "support": "5+"
+    },
+    {
+      "id": "N356962",
+      "rank_6": 5,
+      "rank_4": 5,
+      "source": "ruling",
+      "support": "5+"
+    },
+    {
+      "id": "N357694",
+      "rank_6": null,
+      "rank_4": null,
+      "source": null,
+      "support": "5+"
+    },
+    {
+      "id": "N357985",
+      "rank_6": 2,
+      "rank_4": 1,
+      "source": "ruling",
+      "support": "5+"
+    },
+    {
+      "id": "N357991",
+      "rank_6": 8,
+      "rank_4": 8,
+      "source": "ruling",
+      "support": "5+"
+    },
+    {
+      "id": "N358086",
+      "rank_6": 1,
+      "rank_4": 1,
+      "source": "ruling",
+      "support": "1-4"
+    },
+    {
+      "id": "N358121",
+      "rank_6": 5,
+      "rank_4": 5,
+      "source": "hts",
+      "support": "5+"
+    },
+    {
+      "id": "N358983",
+      "rank_6": 1,
+      "rank_4": 1,
+      "source": "ruling",
+      "support": "5+"
+    },
+    {
+      "id": "N359115",
+      "rank_6": 3,
+      "rank_4": 1,
+      "source": "ruling",
+      "support": "5+"
+    },
+    {
+      "id": "N359472",
+      "rank_6": 9,
+      "rank_4": 8,
+      "source": "hts",
+      "support": "1-4"
+    },
+    {
+      "id": "N359479",
+      "rank_6": 1,
+      "rank_4": 1,
+      "source": "ruling",
+      "support": "1-4"
+    },
+    {
+      "id": "N359962",
+      "rank_6": 1,
+      "rank_4": 1,
+      "source": "ruling",
+      "support": "1-4"
+    },
+    {
+      "id": "N360281",
+      "rank_6": null,
+      "rank_4": null,
+      "source": null,
+      "support": "5+"
+    },
+    {
+      "id": "N360635",
+      "rank_6": 1,
+      "rank_4": 1,
+      "source": "ruling",
+      "support": "5+"
+    },
+    {
+      "id": "N361009",
+      "rank_6": 1,
+      "rank_4": 1,
+      "source": "hts",
+      "support": "1-4"
+    },
+    {
+      "id": "N362044",
+      "rank_6": 4,
+      "rank_4": 1,
+      "source": "hts",
+      "support": "5+"
+    },
+    {
+      "id": "N362482",
+      "rank_6": 1,
+      "rank_4": 1,
+      "source": "ruling",
+      "support": "5+"
+    },
+    {
+      "id": "N362523",
+      "rank_6": 5,
+      "rank_4": 5,
+      "source": "hts",
+      "support": "1-4"
+    },
+    {
+      "id": "N362770",
+      "rank_6": 1,
+      "rank_4": 1,
+      "source": "ruling",
+      "support": "1-4"
+    },
+    {
+      "id": "N362917",
+      "rank_6": null,
+      "rank_4": 3,
+      "source": null,
+      "support": "5+"
+    },
+    {
+      "id": "N362995",
+      "rank_6": 4,
+      "rank_4": 4,
+      "source": "hts",
+      "support": "5+"
+    },
+    {
+      "id": "N363283",
+      "rank_6": 2,
+      "rank_4": 1,
+      "source": "hts",
+      "support": "5+"
+    },
+    {
+      "id": "N363538",
+      "rank_6": 1,
+      "rank_4": 1,
+      "source": "ruling",
+      "support": "5+"
+    },
+    {
+      "id": "N366277",
+      "rank_6": 2,
+      "rank_4": 1,
+      "source": "ruling",
+      "support": "5+"
+    },
+    {
+      "id": "N366719",
+      "rank_6": null,
+      "rank_4": 6,
+      "source": null,
+      "support": "5+"
+    },
+    {
+      "id": "N366724",
+      "rank_6": 4,
+      "rank_4": 4,
+      "source": "hts",
+      "support": "0"
+    },
+    {
+      "id": "N366729",
+      "rank_6": null,
+      "rank_4": 2,
+      "source": null,
+      "support": "1-4"
+    },
+    {
+      "id": "N366742",
+      "rank_6": 4,
+      "rank_4": 4,
+      "source": "ruling",
+      "support": "5+"
+    }
+  ],
+  "search": "hybrid",
+  "rerank": "nvidia",
+  "rerank_model": "nvidia/nemotron-3.5-rerank-1b",
+  "candidates": 30,
+  "rrf_k": 60,
+  "fusion_depth": 50
+}

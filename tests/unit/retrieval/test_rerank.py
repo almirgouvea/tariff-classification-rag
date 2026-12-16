@@ -9,6 +9,7 @@ from langchain_core.callbacks import CallbackManagerForRetrieverRun, Callbacks
 from langchain_core.documents import BaseDocumentCompressor, Document
 from langchain_core.retrievers import BaseRetriever
 from langchain_nvidia_ai_endpoints import NVIDIARerank
+from langchain_nvidia_ai_endpoints._statics import MODEL_TABLE
 from langchain_voyageai import VoyageAIRerank
 from pydantic import SecretStr
 
@@ -112,9 +113,18 @@ def settings(**keys: Any) -> Settings:
 def test_nvidia_reranker_asks_for_all_candidates() -> None:
     reranker = build_reranker("nvidia", settings())
     assert isinstance(reranker, NVIDIARerank)
-    assert reranker.model == RERANK_MODELS["nvidia"] == "nvidia/llama-nemotron-rerank-1b-v2"
+    assert reranker.model == RERANK_MODELS["nvidia"] == "nvidia/nemotron-3.5-rerank-1b"
     assert reranker.top_n == RERANK_CANDIDATES == 30
     assert reranker.truncate == "NONE"
+    # The package does not know this model yet: it must call the model's own endpoint.
+    assert MODEL_TABLE[RERANK_MODELS["nvidia"]].endpoint == (
+        "https://ai.api.nvidia.com/v1/retrieval/nvidia/nemotron-3.5-rerank-1b/reranking"
+    )
+
+
+def test_building_twice_is_fine() -> None:
+    build_reranker("nvidia", settings())
+    build_reranker("nvidia", settings())
 
 
 def test_voyage_reranker_uses_atlas() -> None:
