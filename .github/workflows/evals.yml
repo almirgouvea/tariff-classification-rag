@@ -1,0 +1,116 @@
+# Evaluations that need provider keys and the hosted search index.
+#
+# This repository configures no GitHub secrets: keys stay in the author's local .env.
+# Without them, every job below prints a warning and skips its paid steps, so the
+# workflow stays green. To run it on your own fork, add these repository secrets
+# (Settings > Secrets and variables > Actions):
+#   READER_DATABASE_URL  - URL of the read-only role (`ingestion create-reader`), never the owner's URL
+#   VOYAGE_API_KEY       - embeds the question (both jobs)
+#   ANTHROPIC_API_KEY    - the answer model (weekly dev run only)
+#   LANGFUSE_PUBLIC_KEY, LANGFUSE_SECRET_KEY, LANGFUSE_BASE_URL - optional tracing
+# GitHub never passes secrets to pull requests from forks, so the gate skips there too.
+
+name: Evals
+
+on:
+  pull_request:
+    paths:
+      - src/tariff_classifier/retrieval/**
+      - src/tariff_classifier/embeddings.py
+      - src/tariff_classifier/evaluation/retrieval.py
+      - evals/dev.jsonl
+      - .github/workflows/evals.yml
+  # Weekly dev report. Off until the secrets above exist; GitHub also disables
+  # schedules after 60 days without repository activity.
+  # schedule:
+  #   - cron: "0 6 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  retrieval-gate:
+    name: Retrieval gate (hit@8 against the published baseline)
+    if: github.event_name == 'pull_request' || github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    env:
+      DATABASE_URL: ${{ secrets.READER_DATABASE_URL }}
+      VOYAGE_API_KEY: ${{ secrets.VOYAGE_API_KEY }}
+    steps:
+      - name: Check secrets
+        id: secrets
+        run: |
+          if [ -n "$DATABASE_URL" ] && [ -n "$VOYAGE_API_KEY" ]; then
+            echo "ready=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "::warning::retrieval gate skipped: secrets are not available (fork PR?)"
+            echo "ready=false" >> "$GITHUB_OUTPUT"
+          fi
+      - if: steps.secrets.outputs.ready == 'true'
+        uses: actions/checkout@v7
+      - if: steps.secrets.outputs.ready == 'true'
+        uses: astral-sh/setup-uv@v7
+        with:
+          enable-cache: true
+      - if: steps.secrets.outputs.ready == 'true'
+        run: uv sync --locked
+      - if: steps.secrets.outputs.ready == 'true'
+        run: uv run python -m tariff_classifier.evaluation retrieval-gate --collection sections__voyage-4-large
+
+  weekly-dev-run:
+    name: Weekly dev run (rag-vector, compared with stage 6)
+    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    concurrency:
+      group: weekly-dev-run
+      cancel-in-progress: false
+    env:
+      DATABASE_URL: ${{ secrets.READER_DATABASE_URL }}
+      VOYAGE_API_KEY: ${{ secrets.VOYAGE_API_KEY }}
+      ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+      LANGFUSE_PUBLIC_KEY: ${{ secrets.LANGFUSE_PUBLIC_KEY }}
+      LANGFUSE_SECRET_KEY: ${{ secrets.LANGFUSE_SECRET_KEY }}
+      LANGFUSE_BASE_URL: ${{ secrets.LANGFUSE_BASE_URL }}
+    steps:
+      - name: Check secrets
+        id: secrets
+        run: |
+          if [ -n "$DATABASE_URL" ] && [ -n "$VOYAGE_API_KEY" ] && [ -n "$ANTHROPIC_API_KEY" ]; then
+            echo "ready=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "::warning::weekly dev run skipped: secrets are not available"
+            echo "ready=false" >> "$GITHUB_OUTPUT"
+          fi
+      - if: steps.secrets.outputs.ready == 'true'
+        uses: actions/checkout@v7
+      - if: steps.secrets.outputs.ready == 'true'
+        uses: astral-sh/setup-uv@v7
+        with:
+          enable-cache: true
+      - if: steps.secrets.outputs.ready == 'true'
+        run: uv sync --locked
+      # The run hashes the HTS files; the committed manifest keeps the published download date.
+      - if: steps.secrets.outputs.ready == 'true'
+        name: Download the HTS
+        run: |
+          uv run python -m tariff_classifier.sources fetch-hts
+          git restore data/manifest/hts.json
+      # Dev set only: the test set never runs in CI (rule 9), and the CLI refuses it there.
+      - if: steps.secrets.outputs.ready == 'true'
+        name: Run rag-vector on dev
+        run: uv run python -m tariff_classifier.evaluation run --classifier rag-vector --collection sections__voyage-4-large
+      - if: steps.secrets.outputs.ready == 'true'
+        name: Report and compare with the stage-6 run
+        id: report
+        run: |
+          run_id=$(basename "$(ls -td evals/runs/*-rag-vector-dev | head -1)")
+          echo "run_id=$run_id" >> "$GITHUB_OUTPUT"
+          uv run python -m tariff_classifier.evaluation report "$run_id" >> "$GITHUB_STEP_SUMMARY"
+          uv run python -m tariff_classifier.evaluation compare 20261215-194728-rag-vector-dev "$run_id" >> "$GITHUB_STEP_SUMMARY"
+      - if: steps.secrets.outputs.ready == 'true'
+        uses: actions/upload-artifact@v7
+        with:
+          name: ${{ steps.report.outputs.run_id }}
+          path: evals/runs/${{ steps.report.outputs.run_id }}
+          retention-days: 90
