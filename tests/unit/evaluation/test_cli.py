@@ -76,6 +76,7 @@ def run(
     classifiers: Mapping[str, Factory] | None = None,
     git: tuple[str, bool] = ("abc123", False),
     now: datetime = NOW,
+    environ: Mapping[str, str] | None = None,
 ) -> int:
     return main(
         list(argv),
@@ -84,6 +85,7 @@ def run(
         classifiers=classifiers or {"perfect": _perfect(), "boom": _boom},
         git=lambda: git,
         now=lambda: now,
+        environ=environ or {},
     )
 
 
@@ -515,7 +517,7 @@ def test_collection_is_refused_for_other_classifiers(
     evals: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
     assert run(evals, "run", "--classifier", "perfect", "--collection", "windows__fake") == 1
-    assert "--collection only applies to rag-vector" in capsys.readouterr().err
+    assert "--collection only applies to rag-vector and rag-api" in capsys.readouterr().err
 
 
 def test_resume_refuses_a_rebuilt_collection(
@@ -749,3 +751,35 @@ def test_unlisted_variant_is_refused(
     assert code == 1
     assert "unknown search variant fts+voyage" in capsys.readouterr().err
     assert not (evals / "retrieval" / "variants").exists()
+
+
+def test_test_set_refused_in_github_actions(
+    evals: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    argv = ("run", "--classifier", "perfect", "--set", "test")
+    assert run(evals, *argv, environ={"GITHUB_ACTIONS": "true"}) == 1
+    assert "the test set never runs in CI (rule 9)" in capsys.readouterr().err
+    assert not (evals / "runs").exists()
+
+
+def test_dev_set_allowed_in_github_actions(evals: Path) -> None:
+    assert run(evals, "run", "--classifier", "perfect", environ={"GITHUB_ACTIONS": "true"}) == 0
+
+
+def test_rag_api_needs_a_collection(evals: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    classifiers = {"rag-api": _perfect()}
+    assert run(evals, "run", "--classifier", "rag-api", classifiers=classifiers) == 1
+    assert "rag-api needs --collection" in capsys.readouterr().err
+
+
+@pytest.mark.parametrize(
+    "flags", [("--search", "hybrid"), ("--rerank", "voyage"), ("--sources", "rulings")]
+)
+def test_rag_api_refuses_search_flags(
+    evals: Path, capsys: pytest.CaptureFixture[str], flags: tuple[str, str]
+) -> None:
+    classifiers = {"rag-api": _perfect()}
+    argv = ("run", "--classifier", "rag-api", "--collection", "c", *flags)
+    assert run(evals, *argv, classifiers=classifiers) == 1
+    err = capsys.readouterr().err
+    assert "rag-api serves the chosen configuration: no --search, --rerank or --sources" in err

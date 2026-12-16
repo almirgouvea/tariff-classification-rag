@@ -3,6 +3,7 @@ the search alone on dev (retrieval, retrieval-rank, retrieval-compare)."""
 
 import argparse
 import json
+import os
 import sys
 from collections.abc import Callable, Mapping, Sequence
 from datetime import UTC, datetime
@@ -141,14 +142,20 @@ def _run(
     classifiers: Mapping[str, Factory],
     git: Callable[[], tuple[str, bool]],
     now: Callable[[], datetime],
+    environ: Mapping[str, str],
 ) -> int:
     runs = evals_dir / "runs"
     if args.classifier not in classifiers:
         raise _Refused(f"unknown classifier {args.classifier}; known: {', '.join(classifiers)}")
-    if args.classifier == "rag-vector" and args.collection is None:
-        raise _Refused("rag-vector needs --collection")
-    if args.classifier != "rag-vector" and args.collection is not None:
-        raise _Refused("--collection only applies to rag-vector")
+    searching = args.classifier in {"rag-vector", "rag-api"}
+    if searching and args.collection is None:
+        raise _Refused(f"{args.classifier} needs --collection")
+    if not searching and args.collection is not None:
+        raise _Refused("--collection only applies to rag-vector and rag-api")
+    if args.classifier == "rag-api" and (args.search or args.rerank or args.sources != "all"):
+        raise _Refused(
+            "rag-api serves the chosen configuration: no --search, --rerank or --sources"
+        )
     if args.classifier != "rag-vector" and (args.search or args.rerank):
         raise _Refused("--search and --rerank only apply to rag-vector")
     previous: RunInfo | None = None
@@ -163,6 +170,8 @@ def _run(
     if not set_path.is_file():
         print(f"{set_path} is missing: build the evaluation sets first", file=sys.stderr)
         return 2
+    if set_name == "test" and environ.get("GITHUB_ACTIONS") == "true":
+        raise _Refused("the test set never runs in CI (rule 9)")
     commit, dirty = git()
     if set_name == "test":
         print(REMINDER)
@@ -476,6 +485,7 @@ def main(
     git: Callable[[], tuple[str, bool]] = lambda: git_state(Path(".")),
     now: Callable[[], datetime] = lambda: datetime.now(UTC),
     open_retriever: OpenRetriever = open_retriever,
+    environ: Mapping[str, str] = os.environ,
 ) -> int:
     parser = argparse.ArgumentParser(prog="python -m tariff_classifier.evaluation")
     commands = parser.add_subparsers(dest="command", required=True)
@@ -483,7 +493,7 @@ def main(
     run.add_argument("--classifier", required=True)
     run.add_argument("--set", choices=["dev", "test"], default=None, help="default: dev")
     run.add_argument("--resume", metavar="RUN_ID")
-    run.add_argument("--collection", help="rag-vector only: the collection to search")
+    run.add_argument("--collection", help="rag-vector and rag-api: the collection to search")
     run.add_argument("--sources", choices=["all", "rulings"], default="all", help="rag-vector only")
     _add_search_flags(run)
     report = commands.add_parser("report", help="recompute and show the metrics of a run")
@@ -512,7 +522,7 @@ def main(
     args = parser.parse_args(argv)
     try:
         if args.command == "run":
-            return _run(args, data_dir, evals_dir, classifiers, git, now)
+            return _run(args, data_dir, evals_dir, classifiers, git, now, environ)
         if args.command == "report":
             return _report(args, data_dir, evals_dir)
         if args.command == "retrieval":

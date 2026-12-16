@@ -12,13 +12,18 @@ from pathlib import Path
 from typing import Literal, Protocol
 
 import psycopg
+from fastapi.testclient import TestClient
 from langchain_core.retrievers import BaseRetriever
 from pydantic import SecretStr, ValidationError
+from pydantic_settings import BaseSettings
 
 from tariff_classifier import assembly
+from tariff_classifier.api.app import create_app
+from tariff_classifier.api.schemas import ClassifyResponse
+from tariff_classifier.api.service import Service, load_service
 from tariff_classifier.assembly import K_PROMPT as K_PROMPT
-from tariff_classifier.config import Settings
-from tariff_classifier.domain.models import Classification
+from tariff_classifier.config import ServiceSettings, Settings
+from tariff_classifier.domain.models import Classification, HTSCode
 from tariff_classifier.embeddings import EmbeddingSpec, build_embeddings
 from tariff_classifier.errors import ConfigurationError
 from tariff_classifier.evalset.pool import read_manifest
@@ -105,7 +110,7 @@ def _valid_codes(data_dir: Path) -> tuple[frozenset[str], str]:
     return table.codes, table.sha256
 
 
-def _load_settings(load: Callable[[], Settings]) -> Settings:
+def _load_settings[S: BaseSettings](load: Callable[[], S]) -> S:
     try:
         return load()
     except ValidationError as error:
@@ -237,9 +242,59 @@ def make_rag_vector(
     return factory
 
 
+def _load_service(settings: ServiceSettings, data_dir: Path) -> Service:
+    return load_service(settings, data_dir, rate_limit=False)
+
+
+def make_rag_api(
+    load_settings: Callable[[], ServiceSettings] = ServiceSettings,
+    load: Callable[[ServiceSettings, Path], Service] = _load_service,
+) -> Factory:
+    """The served classifier, measured through its HTTP layer (in process, no rate limit).
+
+    Each question is a real `POST /classify` through validation, serialization and error
+    handling, against the service the API would run; only the TCP socket is skipped. A non-200
+    answer raises, so the runner records the error class and `--resume` retries the case.
+    """
+
+    def factory(context: FactoryContext) -> Classifier:
+        if context.collection is None:
+            raise RunError("rag-api needs --collection")
+        settings = _load_settings(load_settings)
+        settings = settings.model_copy(update={"service_collection": context.collection})
+        try:
+            service = load(settings, context.data_dir)
+        except ConfigurationError as error:
+            raise RunError(str(error)) from None
+        client = TestClient(create_app(lambda: service), raise_server_exceptions=False)
+        client.__enter__()  # runs the lifespan; close() runs its shutdown
+
+        def classify(description: str) -> Classification:
+            response = client.post("/classify", json={"description": description})
+            if response.status_code != 200:
+                raise RuntimeError(f"api returned {response.status_code}")
+            body = ClassifyResponse.model_validate(response.json())
+            return Classification.model_validate(
+                {
+                    "code": HTSCode.parse(body.code) if body.code else None,
+                    "abstain_reason": body.abstain_reason,
+                    "cited_rulings": tuple(c.ruling for c in body.citations),
+                    "cost_usd": body.cost_usd,
+                }
+            )
+
+        def close() -> None:
+            client.__exit__(None, None, None)
+
+        return Classifier(classify, {**service.config, "interface": "http"}, close)
+
+    return factory
+
+
 CLASSIFIERS: dict[str, Factory] = {
     "always-abstain": _always_abstain,
     "most-common": _most_common,
     "llm-only": make_llm_only(),
     "rag-vector": make_rag_vector(),
+    "rag-api": make_rag_api(),
 }

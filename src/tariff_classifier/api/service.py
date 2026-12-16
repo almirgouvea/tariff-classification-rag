@@ -6,8 +6,8 @@ through the composition root, so the API serves exactly the system the evaluatio
 """
 
 import logging
-from collections.abc import Callable
-from dataclasses import dataclass
+from collections.abc import Callable, Mapping
+from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, Final, Protocol
@@ -46,6 +46,8 @@ class Service:
     trace_config: Callable[[str], RunnableConfig | None]  # per request id
     close: Callable[[], None]
     limiter: RateLimiter | None = None  # None: no limits (the evaluation through HTTP)
+    # What identifies the classifier served (the run config); never sent to clients.
+    config: Mapping[str, str] = field(default_factory=dict)
 
 
 class Pool(Protocol):
@@ -149,4 +151,5 @@ def load_service(
         )
         if rate_limit
         else None,
+        config=dict(assembled.config),
     )
