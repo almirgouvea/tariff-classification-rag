@@ -32,7 +32,7 @@ from tariff_classifier.agent.prompt import AGENT_SYSTEM_PROMPT, build_agent_mess
 from tariff_classifier.agent.tools import QuestionState, make_tools
 from tariff_classifier.domain.models import AbstainReason, Classification, HTSCode
 from tariff_classifier.hts_table import HtsTable
-from tariff_classifier.rag.answer import RagAnswer, resolve_code, valid_citations
+from tariff_classifier.rag.answer import RagAnswer, resolve_code, stop_reason, valid_citations
 from tariff_classifier.rag.pricing import Price, cost_usd
 from tariff_classifier.retrieval.vector import RulingReader
 
@@ -68,7 +68,7 @@ class CallLedger(BaseCallbackHandler):
                 ):
                     message = generation.message
         usage = message.usage_metadata if message is not None else None
-        stop = message.response_metadata.get("stop_reason") if message is not None else None
+        stop = stop_reason(message)
         with self._lock:
             if usage:
                 self.usage.append((usage["input_tokens"], usage["output_tokens"]))

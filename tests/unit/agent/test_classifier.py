@@ -233,3 +233,12 @@ def test_agent_records_summed_tokens() -> None:
     )
     c = classifier(chat)("A heater")
     assert (c.input_tokens, c.output_tokens) == (3000, 300)
+
+
+def test_agent_openai_format_refusal_abstains() -> None:
+    refusal = AIMessage(
+        "", usage_metadata=USAGE, response_metadata={"finish_reason": "stop", "refusal": "no"}
+    )
+    c = classifier(ScriptedChat(replies=[refusal]))("A heater")
+    assert c.abstain_reason == "refused"
+    assert c.cost_usd == pytest.approx(calls_cost(1))
