@@ -5,6 +5,7 @@ import json
 import pytest
 from langchain_core.callbacks import CallbackManagerForRetrieverRun
 from langchain_core.documents import Document
+from langchain_core.messages import AIMessage
 from langchain_core.retrievers import BaseRetriever
 from pydantic import SecretStr
 
@@ -15,7 +16,7 @@ from tariff_classifier.rag.llm_only import build_chat_model
 from tariff_classifier.rag.pricing import Price, cost_usd
 from tariff_classifier.retrieval.errors import RetrievalError
 
-from .fakes import ScriptedChat, call, final
+from .fakes import USAGE, ScriptedChat, call, final
 
 PRICE = Price(input_per_mtok=0.1, output_per_mtok=0.5)
 QUERY_PRICE = 0.12
@@ -145,3 +146,19 @@ def test_build_chat_model_sets_timeouts() -> None:
     chat = build_chat_model(SecretStr("sk-test"))
     assert chat.default_request_timeout == 30.0 and chat.max_retries == 2
     assert chat.model == "claude-haiku-5-5"
+
+
+def test_parallel_get_ruling_with_its_search_is_refused_in_order() -> None:
+    both = AIMessage(
+        "",
+        tool_calls=[
+            {"name": "search", "args": {"query": "water heater"}, "id": "c1"},
+            {"name": "get_ruling", "args": {"number": "N111111"}, "id": "c2"},
+        ],
+        usage_metadata=USAGE,
+        response_metadata={"stop_reason": "tool_use"},
+    )
+    chat = ScriptedChat(replies=[both, final(answer("8516.50.0060", ["N111111"]))])
+    c = classifier(chat).answer("A storage water heater").classification
+    assert c.steps == ("model", "search", "get_ruling_refused:N111111", "model")
+    assert c.cited_rulings == ("N111111",)  # the search did return it

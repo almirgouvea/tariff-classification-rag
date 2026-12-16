@@ -122,6 +122,7 @@ def test_get_ruling_needs_a_previous_search() -> None:
     assert made["get_ruling"].invoke({"number": "N111111"}) == SEARCH_FIRST
     assert reads == [] and state.steps == ["get_ruling_refused:N111111"]
     made["search"].invoke({"query": "heater"})
+    state.model_turn([])  # the search results reach the model; the next turn may read N111111
     out = made["get_ruling"].invoke({"number": " ny n111111 "})
     assert out.startswith('<ruling number="N111111">') and "full text of N111111" in out
     assert reads == ["N111111"]
@@ -159,15 +160,32 @@ def race(state: QuestionState) -> dict[str, str]:
     return results
 
 
-def test_parallel_calls_are_consistent() -> None:
-    for _ in range(20):
+def test_get_ruling_in_the_same_turn_as_its_search_is_refused() -> None:
+    for _ in range(100):
         state = QuestionState()
+        state.model_turn([("search", {"query": "heater"}), ("get_ruling", {"number": "N111111"})])
         results = race(state)
+        assert results["get_ruling"] == SEARCH_FIRST
         assert state.tool_calls == 2
-        served = results["get_ruling"].startswith("<ruling")
-        assert served or results["get_ruling"] == SEARCH_FIRST
-        expected = "get_ruling:N111111" if served else "get_ruling_refused:N111111"
-        assert sorted(state.steps) == sorted(["search", expected])
+        assert state.steps == ["model", "search", "get_ruling_refused:N111111"]
+
+
+def test_steps_keep_the_order_the_model_asked_for() -> None:
+    state = QuestionState()
+    made = tools(state)
+    state.model_turn([("hts_lookup", {"code": "8516"}), ("search", {"query": "heater"})])
+    made["search"].invoke({"query": "heater"})  # finishes first
+    made["hts_lookup"].invoke({"code": "8516"})
+    assert state.steps == ["model", "hts_lookup:8516", "search"]
+
+
+def test_a_call_that_records_nothing_leaves_no_gap() -> None:
+    state = QuestionState()
+    made = tools(state)
+    state.model_turn([("search", {"query": ""}), ("hts_lookup", {"code": "8516"})])
+    made["search"].invoke({"query": ""})
+    made["hts_lookup"].invoke({"code": "8516"})
+    assert state.steps == ["model", "hts_lookup:8516"]
 
 
 def test_rag_prompt_hash_unchanged() -> None:

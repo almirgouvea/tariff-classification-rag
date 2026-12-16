@@ -12,8 +12,8 @@ A retriever or database error is infrastructure: it propagates, and the run retr
 """
 
 import threading
-from collections.abc import Iterable
-from typing import Final
+from collections.abc import Iterable, Sequence
+from typing import Any, Final
 
 from langchain_core.documents import Document
 from langchain_core.retrievers import BaseRetriever
@@ -52,29 +52,63 @@ TOOL_DESCRIPTIONS: Final = {
 }
 
 
+ToolCall = tuple[str, dict[str, Any]]  # a tool's name and its arguments, as the model asked
+
+
 class QuestionState:
-    """What one question's tools have done; never shared between questions."""
+    """What one question's tools have done; never shared between questions.
+
+    The model may ask for several tools in one turn, and LangChain may run them on threads.
+    `model_turn` runs when a model call ends, before its tools: it records the "model" step,
+    reserves one step per requested tool in the order the model asked, and freezes the rulings
+    seen so far. So steps keep the model's order, not the order tools finish, and get_ruling
+    only serves rulings returned by a search in an earlier turn.
+    """
 
     def __init__(self) -> None:
         self._lock = threading.Lock()
-        self.steps: list[str] = []
+        self._steps: list[str | None] = []
+        self._slots: list[tuple[ToolCall, int]] = []  # reserved, not yet filled
+        self._available: frozenset[str] = frozenset()
         self.seen_rulings: list[str] = []
         self.tool_calls = 0
         self.query_tokens = 0
         self.documents: list[Document] = []  # every passage a tool returned, in order
 
-    def add_step(self, step: str) -> None:
+    @property
+    def steps(self) -> list[str]:
+        """The recorded steps; a reserved call that recorded nothing leaves no entry."""
         with self._lock:
-            self.steps.append(step)
+            return [s for s in self._steps if s is not None]
 
-    def take_budget(self, tool_name: str) -> bool:
+    def model_turn(self, calls: Sequence[ToolCall]) -> None:
+        """A model call ended asking for `calls`: record it and reserve their steps."""
+        with self._lock:
+            self._steps.append("model")
+            self._available = frozenset(self.seen_rulings)
+            self._slots = []
+            for call in calls:
+                self._slots.append((call, len(self._steps)))
+                self._steps.append(None)
+
+    def record(self, call: ToolCall, step: str) -> None:
+        """Fill the step reserved for `call`, or append it when none was reserved."""
+        with self._lock:
+            for i, (reserved, index) in enumerate(self._slots):
+                if reserved == call:
+                    self._steps[index] = step
+                    del self._slots[i]
+                    return
+            self._steps.append(step)
+
+    def take_budget(self, call: ToolCall) -> bool:
         """Count one tool call; False, recording over_budget, once the budget is used."""
         with self._lock:
-            if self.tool_calls >= MAX_TOOL_CALLS:
-                self.steps.append(f"over_budget:{tool_name}")
-                return False
-            self.tool_calls += 1
-            return True
+            if self.tool_calls < MAX_TOOL_CALLS:
+                self.tool_calls += 1
+                return True
+        self.record(call, f"over_budget:{call[0]}")
+        return False
 
     def see(self, refs: Iterable[str]) -> None:
         with self._lock:
@@ -82,9 +116,10 @@ class QuestionState:
                 if ref not in self.seen_rulings:
                     self.seen_rulings.append(ref)
 
-    def has_seen(self, ref: str) -> bool:
+    def available(self, ref: str) -> bool:
+        """Whether a search in an earlier turn returned `ref`."""
         with self._lock:
-            return ref in self.seen_rulings
+            return ref in self._available
 
     def keep(self, documents: Iterable[Document]) -> None:
         with self._lock:
@@ -115,7 +150,8 @@ def make_tools(
 
     @tool("search", description=SEARCH_DESCRIPTION)
     def search(query: str) -> str:
-        if not state.take_budget("search"):
+        call: ToolCall = ("search", {"query": query})
+        if not state.take_budget(call):
             return BUDGET_MESSAGE
         text = query.strip()
         if not text or len(text) > MAX_QUERY_CHARS:
@@ -128,19 +164,20 @@ def make_tools(
             if d.metadata.get("source") == "ruling"
         )
         state.keep(documents)
-        state.add_step("search")
+        state.record(call, "search")
         return f"<search_results>\n{format_chunks(documents)}</search_results>"
 
     @tool("hts_lookup", description=HTS_LOOKUP_DESCRIPTION)
     def hts_lookup(code: str) -> str:
-        if not state.take_budget("hts_lookup"):
+        call: ToolCall = ("hts_lookup", {"code": code})
+        if not state.take_budget(call):
             return BUDGET_MESSAGE
         digits = _digits(code)
         if not digits.isascii() or not digits.isdigit() or not 4 <= len(digits) <= 10:
             return "invalid code: give 4 to 10 digits, for example 8516.50"
         if not digits.startswith("85"):
             return "outside chapter 85: this assistant covers chapter 85 only"
-        state.add_step(f"hts_lookup:{digits}")
+        state.record(call, f"hts_lookup:{digits}")
         matches = sorted(k for k in hts.entries if k.startswith(digits))
         if not matches:
             return f"no HTS chapter 85 line starts with {escape(_format_dotted(digits))}"
@@ -156,15 +193,16 @@ def make_tools(
 
     @tool("get_ruling", description=GET_RULING_DESCRIPTION)
     def get_ruling(number: str) -> str:
-        if not state.take_budget("get_ruling"):
+        call: ToolCall = ("get_ruling", {"number": number})
+        if not state.take_budget(call):
             return BUDGET_MESSAGE
         ref = normalize_ruling(number)
-        if not state.has_seen(ref):
-            state.add_step(f"get_ruling_refused:{escape(ref)}")
+        if not state.available(ref):
+            state.record(call, f"get_ruling_refused:{escape(ref)}")
             return SEARCH_FIRST
         documents = read_ruling(ref)
         state.keep(documents)
-        state.add_step(f"get_ruling:{ref}")
+        state.record(call, f"get_ruling:{ref}")
         return f'<ruling number="{escape(ref)}">\n{format_chunks(documents)}</ruling>'
 
     return [search, hts_lookup, get_ruling]

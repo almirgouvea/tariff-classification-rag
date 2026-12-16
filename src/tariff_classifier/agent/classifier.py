@@ -73,7 +73,8 @@ class CallLedger(BaseCallbackHandler):
             if usage:
                 self.usage.append((usage["input_tokens"], usage["output_tokens"]))
             self.stop_reasons.append(stop)
-        self._state.add_step("model")
+        calls = [(c["name"], c["args"]) for c in message.tool_calls] if message is not None else []
+        self._state.model_turn(calls)
 
     def cost(self, price: Price) -> float | None:
         costs = [cost_usd(price, i, o) for i, o in self.usage]
