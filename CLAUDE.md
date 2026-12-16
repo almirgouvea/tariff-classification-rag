@@ -19,8 +19,8 @@ Customs classification assistant: given a product description, it suggests the U
 5. **No evaluation leakage.** Rulings in the dev or test set never enter the search index, and neither do their near-duplicates (`evals/index_exclusions.csv`) or rulings that revoke or modify them. Cited precedents stay in the index.
 6. **Every LLM provider call is mocked in `tests/`.** Real-model runs belong in `evals/`.
 7. **Secrets never reach logs or errors.** Keys are `SecretStr`; the database URL is `repr=False`; connection errors never include libpq's message, because it can echo part of the URL. Every new error path that touches configuration gets a test asserting that no secret appears in the full traceback.
-8. **Polite, authorized data collection.** Never bypass reCAPTCHA, call CROSS search/export/bulk endpoints, or enumerate ruling numbers. The only CROSS call is `GET /api/ruling/{number}`, at most 1 request per second (retries included), with the generic User-Agent in `sources/http.py`. Raw ruling text stays in `data/raw/` (gitignored) because rulings name requesters; committed manifests hold numbers, dates, codes and links only.
-9. **The test set never chooses a configuration.** Compare and tune on `evals/dev.jsonl`; run `evals/test.jsonl` only to report a configuration already chosen.
+8. **Polite, authorized data collection.** Never bypass reCAPTCHA, call CROSS search/export/bulk endpoints, or enumerate ruling numbers. The only CROSS call is `GET /api/ruling/{number}`, at most 1 request per second (retries included), with the generic User-Agent in `sources/http.py`. Raw ruling text stays in `data/raw/` (gitignored) because rulings name requesters; committed manifests hold numbers, dates, codes and links only. Fetching the numbers already listed in the committed manifest (`ingestion fetch-rulings`) is not enumeration.
+9. **The test set never chooses a configuration.** Compare and tune on `evals/dev.jsonl`; run `evals/test.jsonl` only to report a configuration already chosen. `evaluation run --set test` refuses to run when `GITHUB_ACTIONS=true`.
 
 ## Security rules for upcoming stages
 
@@ -66,6 +66,11 @@ uv run python -m tariff_classifier.ingestion build --dry-run   # counts + review
 uv run python -m tariff_classifier.ingestion build             # embed (NVIDIA_API_KEY) and rebuild the collection in DATABASE_URL (Supabase)
 uv run python -m tariff_classifier.ingestion build --chunking windows --embedding voyage-4-large --yes  # other collection (VOYAGE_API_KEY, via MongoDB Atlas)
 uv run python -m tariff_classifier.ingestion apply-schema      # apply schema.sql alone (e.g. the stage-7 full-text column); writes to DATABASE_URL
+uv run python -m tariff_classifier.ingestion create-reader     # create/update the read-only role classifier_reader (READER_DB_PASSWORD); writes to DATABASE_URL
+uv run python -m tariff_classifier.ingestion fetch-rulings [--into DIR]  # fetch the indexed rulings listed in data/manifest/rulings.csv (network, 1 req/s)
+uv run python -m tariff_classifier.evaluation retrieval-gate --collection NAME [--tolerance 1]  # CI gate: hit@8 on dev vs the published baseline
+uv run python -m tariff_classifier.evaluation run --classifier rag-api --collection sections__voyage-4-large  # paid; the chosen config through the HTTP layer (READER_DATABASE_URL)
+uv run uvicorn tariff_classifier.api.app:app                 # local API (READER_DATABASE_URL, ANTHROPIC_API_KEY, VOYAGE_API_KEY)
 ```
 
 ## Architecture
@@ -79,11 +84,13 @@ Package `src/tariff_classifier/`:
 | `retrieval/` | Search as LangChain `BaseRetriever`s on a read-only connection: `PgVectorRetriever` (exact cosine, embedding model read from `rag.collections`, stage 6); `PgFullTextRetriever` (generated `tsvector`, OR query, `ts_rank_cd`), `HybridRetriever` (RRF, k = 60) and `RerankRetriever` (NVIDIA or Voyage `BaseDocumentCompressor`, 30 candidates) in stage 7. `search.py` holds `SearchSpec` and `compose_retriever`, shared by the evaluation and `rag-vector` (`--search`, `--rerank`) | Generate answers |
 | `rag/` | `classify_product` use case: retrieve, prompt, validate (Pydantic), cite. Holds the LLM-only classifier (stage 4), the vector RAG classifier and its prompt (stage 6: citations kept only if retrieved), the answer schemas and HTS check, prices and cost, and optional Langfuse tracing | Depend on a concrete database; import `evaluation/` or `sources/` |
 | `agent/` | Tool-using agent (stage 9) | — |
-| `api/` | FastAPI layer (stage 8) | Hold business rules |
+| `api/` | FastAPI service (stage 8): `create_app(load)` with a lifespan that opens a `ConnectionPool` (1–4) on `READER_DATABASE_URL` and refuses a role that can write; `POST /classify`, `GET /health`; in-memory `RateLimiter`; `is_unavailable` maps provider/database errors to 503; generic bodies, logs without the description | Hold business rules; import `evaluation/` |
+| `assembly.py` | Composition root: `build_rag_classifier` (retriever, model, prompt, HTS table, run config) shared by `evaluation/registry.py` and the API | — |
+| `errors.py`, `hashing.py`, `embeddings.py`, `hts_table.py` | Neutral helpers the service needs without importing `ingestion/`, `sources/` or `evaluation/`: `ConfigurationError`, `file_sha256`, embedding specs and builder, HTS codes/lines/duty rates | Import adapters |
 | `sources/` | Network adapters for CBP CROSS and USITC HTS, the citation-following collector, the manifest and coverage report. Tests use `httpx.MockTransport`, never the network | Be imported by `rag/` or `retrieval/` at query time |
 | `evalset/` | Offline: select, draft, redact and publish the dev and test sets and `evals/index_exclusions.csv` from the manifest and raw rulings; `evals/review.csv` holds the author's review | Be imported by `rag/` or `retrieval/` |
 | `evaluation/` | Run a classifier (a function: description -> `Classification`) over `evals/dev.jsonl` or `test.jsonl`, score it (abstention counts as wrong; Wilson intervals), score citations from the manifest's codes, compare runs (McNemar), keep runs in `evals/runs/`; measure the search alone (`evaluation/retrieval.py`, results in `evals/retrieval/`). Classifiers are registered by name in `evaluation/registry.py` | Be imported by `rag/`, `retrieval/` or `api/` |
-| `config.py` | `Settings` from environment (`pydantic-settings`, keys as `SecretStr`) | — |
+| `config.py` | `ProviderSettings` (keys as `SecretStr`), `Settings` (+ `DATABASE_URL`, the writer) and `ServiceSettings` (+ `READER_DATABASE_URL` and the API limits), from the environment | — |
 | `db.py` | Connection and `check_health` | — |
 
 Model and retrieval use LangChain's interfaces (`BaseChatModel`, `BaseRetriever`) directly; own `Protocol`s exist only where LangChain has none (tariff lookup, ruling repository).
@@ -95,6 +102,7 @@ Model and retrieval use LangChain's interfaces (`BaseChatModel`, `BaseRetriever`
 - **`config` is public and identifies the run.** It goes into the committed `evals/runs/<id>/run.json`, and its hash is checked on `--resume`, together with the commit and the set's hash. Put everything that changes answers in it (model, effort, prompt hash, HTS files hash, prices), never a key. A dirty tree blocks test-set runs and every resume.
 - **Billed calls never raise.** Once the provider has answered, a refusal, an unreadable reply (including one cut at `max_tokens`, which LangChain would otherwise repair) or an invented code becomes an abstention that still carries `cost_usd`. Errors before an answer raise; the runner records only the exception class (rule 7), and `--resume` retries them.
 - **Faking the LLM in tests:** pass `LlmOnlyClassifier` a `RunnableLambda` that returns the `include_raw` dict `{"raw": AIMessage(usage_metadata=..., response_metadata={"stop_reason": ...}), "parsed": LlmAnswer | None, "parsing_error": ...}`. For Langfuse, monkeypatch `rag.tracing.Langfuse` and `rag.tracing.CallbackHandler`. Rerankers are faked with a small `BaseDocumentCompressor` that sets `relevance_score` (`tests/unit/retrieval/test_rerank.py`); real reranker classes are only constructed, never called. NVIDIA's trial retires models without notice (HTTP 410): check a model with one live call before planning on it. Evaluation-case helpers are `case()` and `pred()` in `tests/unit/evaluation/cases.py`.
+- **Faking the API in tests:** pass `create_app` a `load` that returns `fake_service(...)` from `tests/unit/api/fakes.py` (with `rag_result`, `chunk`, `table` and `healthy`); errors that the API maps to 503 come from `api/errors.is_unavailable` (Anthropic errors take `httpx2` requests). `tests/integration/test_api.py` builds the real service with `partial(build_rag_classifier, ...)`, fake embeddings and a fake model.
 
 ## Conventions
 

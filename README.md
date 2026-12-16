@@ -4,7 +4,7 @@
 
 A RAG assistant that suggests the tariff classification of an imported product and **cites the customs rulings that support it**, so an analyst can check the answer before the goods ship.
 
-> **Status:** stage 3 of 12 is done: 368 chapter 85 rulings collected, 110 of them held out as dev and test cases, and an evaluation harness that scores any classifier against them. No retrieval or LLM code yet. See the [roadmap](#roadmap).
+> **Status:** stage 8 of 12 is done. Vector RAG over 256 chapter 85 rulings and the HTS scores 78% at 6 digits on the test set (42% for the LLM alone), and it runs as a local FastAPI service on a read-only database role. See the [results](#results) and the [roadmap](#roadmap).
 
 ## The problem
 
@@ -126,7 +126,8 @@ flowchart LR
 | `retrieval` | Search as a LangChain `BaseRetriever`, on a read-only connection. Since stage 6: exact cosine search over one collection in pgvector. Since stage 7: Postgres full-text search, hybrid search (reciprocal rank fusion) and reranking (NVIDIA or Voyage), composed from one search spec shared by the evaluation and the classifier | Generate answers |
 | `rag` | The use case: retrieve → prompt → LLM → validate output → attach citations and disclaimer. Since stage 4: the LLM-only classifier, its prompt, the answer schema and the check that a code exists in the HTS, cost from token counts, optional Langfuse tracing. Since stage 6: the vector RAG classifier, its separate prompt and the citation check | Know which database is behind retrieval |
 | `agent` (stage 9) | Tool-using agent | — |
-| `api` (stage 8) | HTTP, input validation, error responses | Hold business rules |
+| `api` (stage 8) | HTTP: input validation, rate limits, generic error responses, the duty rate looked up in the local HTS, citations with the retrieved passages. Refuses to start on a database role that can write | Hold business rules |
+| `assembly` (stage 8) | The composition root: builds the search, model, prompt and HTS table once, for both the evaluation and the API, so they serve the same system | Answer questions itself |
 | `evalset` | Build the dev and test sets from the collected rulings | Score anything |
 | `evaluation` | Run a classifier over the dev or test set, score it (accuracy and citations) and compare runs; measure the search alone and pick the configurations worth an LLM run | Be imported by `rag`, `retrieval` or `api` |
 | `evals/` | Run the real model against ground truth and compute metrics | Run on every pull request |
@@ -175,6 +176,69 @@ uv run python -m tariff_classifier.ingestion build --chunking windows --embeddin
 ```
 
 The dry run needs neither the database nor the key. It writes the refused rulings and a sample of 20 chunks to `data/raw/ingestion/` (gitignored, since it holds ruling text) for review. A build writes `data/manifest/index_<collection>.json` with the input hashes, counts and cost, and never any text. Integration tests read `TEST_DATABASE_URL` (the Compose database), never `DATABASE_URL`.
+
+## Run the API
+
+The service is meant to run locally: it shows the whole path working and can be reproduced, but no public instance is kept running. It serves the configuration chosen by the measurements (vector search over `sections__voyage-4-large`, 8 chunks, Claude Haiku 5.5), so it needs the index above plus `ANTHROPIC_API_KEY` and `VOYAGE_API_KEY`.
+
+It connects as a read-only role, never as the index owner. Create the role once, with a password of your choice in `.env` as `READER_DB_PASSWORD`:
+
+```bash
+uv run python -m tariff_classifier.ingestion create-reader   # writes to DATABASE_URL: SELECT on rag only
+```
+
+Then add the role's URL to `.env` as `READER_DATABASE_URL`. On Supabase's session pooler the user name carries the project reference: `postgresql://classifier_reader.<project-ref>:<password>@<pooler-host>:5432/postgres`. The API refuses to start if this connection could write.
+
+```bash
+uv run uvicorn tariff_classifier.api.app:app   # http://127.0.0.1:8000, docs at /docs
+```
+
+| Endpoint | Returns |
+| :---- | :---- |
+| `POST /classify` with `{"description": "..."}` (3 to 4,000 characters) | 200 with `code` (or `abstained` and `abstain_reason`), the HTS line and its general duty rate, citations with the passages retrieved from each ruling, `cost_usd` and `latency_ms`. An abstention is a 200: the provider answered |
+| `GET /health` | 200 with the collection and its build time if the database answers; 503 otherwise. It never calls a paid provider |
+
+| Failure | Client gets |
+| :---- | :---- |
+| Description too short or too long, or not JSON | 422 `{"error": "invalid_request", ...}`, without echoing the text |
+| More than 10 questions a minute from one client, or 200 a day in total (`API_RATE_PER_MINUTE`, `API_DAILY_QUESTIONS`) | 429 `{"error": "rate_limited"}` with `Retry-After` |
+| Database, embedding or model provider down, timing out or rate limited | 503 `{"error": "unavailable"}` |
+| Anything else | 500 `{"error": "internal_error", "request_id": ...}` |
+
+Logs hold the request id, status, outcome, cost, latency and the description's length, never its text; errors are logged as an exception class only. The 200, 503 and 500 answers from `/classify` carry an `X-Request-ID` header that matches the log line.
+
+Example (an invented product, not from the evaluation sets): recorded at the end of stage 8.
+
+### Try it without keys
+
+```bash
+uv run pytest tests/unit/api   # the API with a fake model, search and database: success, abstention, every failure, limits
+```
+
+CI also runs `tests/integration/test_api.py`: a small collection with fake embeddings in the Compose Postgres, the real `create-reader` role, and `POST /classify` and `GET /health` against that database through the pool.
+
+### Reproduce it with your own keys
+
+1. `uv sync` and `cp .env.example .env`; a free Supabase project with `vector` enabled (see [Building the search index](#building-the-search-index)) as `DATABASE_URL`.
+2. `uv run python -m tariff_classifier.sources fetch-hts`. It takes the current HTS revision, which may differ from the one used here.
+3. `uv run python -m tariff_classifier.ingestion fetch-rulings`: downloads the 256 indexed rulings listed in `data/manifest/rulings.csv`, one request per second (about 5 minutes), and reports any whose metadata differs from the manifest.
+4. `uv run python -m tariff_classifier.ingestion build --chunking sections --embedding voyage-4-large --yes`. Voyage's first 200M tokens are free and the index uses about 0.3M, but the account needs a payment method on file, or it is limited to 3 requests a minute. Keys from voyageai.com (rather than MongoDB Atlas) also need `VOYAGE_BASE_URL=https://api.voyageai.com/v1`.
+5. `READER_DB_PASSWORD` in `.env`, then `ingestion create-reader`, then `READER_DATABASE_URL` in `.env` (above).
+6. `uv run uvicorn tariff_classifier.api.app:app` and a `curl` like the example.
+7. Optional: `uv run python -m tariff_classifier.evaluation run --classifier rag-vector --collection sections__voyage-4-large` on dev, to compare with the published numbers.
+
+`git diff data/manifest` afterwards shows how your copy differs from the published one (HTS revision, index counts and hashes). What was verified where: step 3 was run by the author into an empty folder; steps 4 to 6 are covered in CI by the integration test above with fake embeddings and a fake model; nobody has run the whole path with real keys on a fresh machine.
+
+### Evaluations in CI
+
+[`.github/workflows/evals.yml`](.github/workflows/evals.yml) holds two jobs that need keys and the hosted index:
+
+- **Retrieval gate**, on pull requests that touch the search code or the dev set: `evaluation retrieval-gate` searches the 55 dev cases and fails if hit@8 falls more than 1 case below the published 46/50. It costs a fraction of a cent (55 query embeddings) and writes its result to the job summary.
+- **Weekly dev run**: downloads the HTS, runs `rag-vector` on dev, compares it with the stage-6 run (McNemar) in the job summary and uploads the run folder as an artifact. It never commits and never fails on accuracy; it is a report (about $0.04).
+
+The test set never runs in CI: `evaluation run --set test` refuses when `GITHUB_ACTIONS=true` (rule 9).
+
+This repository configures no GitHub secrets, so both jobs print a warning and skip their paid steps, and the weekly schedule is commented out. To run them on a fork, add the repository secrets `READER_DATABASE_URL` (the read-only role, never the owner's URL), `VOYAGE_API_KEY`, `ANTHROPIC_API_KEY` and optionally `LANGFUSE_PUBLIC_KEY`, `LANGFUSE_SECRET_KEY` and `LANGFUSE_BASE_URL`, then uncomment the schedule. GitHub disables scheduled workflows after 60 days without repository activity.
 
 ## Roadmap
 
@@ -366,7 +430,7 @@ uv run python -m tariff_classifier.evaluation retrieval-compare --collection sec
 | 8 chunks in the prompt (hit@8 as the selection metric) | 5 or 10 chunks | hit@8 equals hit@10 in seven of the eight configurations on dev, so more chunks add tokens without evidence; hit@8 is the share of cases where the right code is at least in front of the model |
 | Citation scored from the manifest's codes: supported answers and citation precision | An LLM judge; Ragas faithfulness | A ruling's code is known, so whether a citation supports an answer is an exact check, free and repeatable. Citations are first filtered to rulings actually retrieved for the question |
 | A separate prompt for RAG; the baseline prompt is untouched | One prompt for both | The baseline's runs stay valid, since its prompt hash does not change. The RAG prompt adds the evidence block and the citation rules; retrieved text is escaped and kept out of the instructions |
-| Search on a read-only connection | The ingestion connection | Retrieved text and user text never travel on a connection that can write; the application's read-only database role follows in stage 8 |
+| Search on a read-only connection | The ingestion connection | Retrieved text and user text never travel on a connection that can write. Since stage 8 the API also logs in as its own read-only role (below) |
 | The collection's build time is part of the run configuration | Its input hash only | A rebuild with the same inputs still makes new vectors, so resuming a run across a rebuild is refused |
 | Query embeddings priced at the list price | Count them as free (they are, within the free tier) | Cost per question should hold after the free tier ends; Voyage adds about $0.00002 per question |
 | Full-text search from a generated `tsvector` column with a GIN index | A separate text index table; a search engine (Elasticsearch, OpenSearch) | Postgres fills the column for existing and future chunks, so no build changes and nothing is re-embedded. Same database, same transaction, same read-only connection |
@@ -377,3 +441,12 @@ uv run python -m tariff_classifier.evaluation retrieval-compare --collection sec
 | Stage 7: a single finalist, strictly above the vector search; adopt only on McNemar p < 0.05 at 6 digits | Two finalists; adopt the numerically better one | One LLM comparison needs no correction for multiple tests, which keeps the smallest detectable gain at 6 cases. A variant that does not prove better stays out: it costs more and adds an external call |
 | Search variants are compared case by case (sign test on rank moves, McNemar on hit@8 and hit@1) | Compare the overall hit rates | The same 50 cases are searched by both variants, so pairing them separates "the reranker reordered" from noise. It showed that the NVIDIA reranker made the order worse (p ≈ 0.035) while its hit@8 differed by 2 cases only |
 | The test set was not run in stage 7 | Run it to fill the results table | Nothing beat vector RAG on dev, so no new configuration was chosen; the test set only reports chosen configurations (rule 9) |
+| One composition root (`assembly`) builds the classifier for the evaluation and the API | Each entry point wires its own | The API must serve exactly what was measured. One function builds the search, model, prompt and HTS table, and the run configuration it returns is the one stored with each run |
+| Synchronous endpoints with a pool of 1 to 4 connections | `async` endpoints with an async driver | psycopg, LangChain's retriever and the provider clients used here are synchronous; FastAPI runs sync endpoints in a thread pool. Four connections fit the free Supabase pooler |
+| A read-only database role (`classifier_reader`), checked at startup | Connect with the owner's URL | The role has `SELECT` on `rag` only, read-only transactions and a 5 s statement timeout. The API refuses to start if its connection could write, so a wrong URL fails loudly instead of quietly running with write access |
+| Rate limits in memory: 10 questions per minute per client, 200 per day in total | `slowapi`; a Redis counter | One process, run locally: about 40 lines tested with a fake clock, no new dependency. The daily cap bounds what a forgotten open port can cost |
+| The duty rate comes from the local HTS file | Ask the model; leave it out | The rate is data, not reasoning: the code's own `general` column, or its nearest ancestor's. The model only picks the code, which is validated against the HTS |
+| The stage-8 run goes through the HTTP layer, in process (`rag-api`) | Call the classifier directly; a separate `uvicorn` | It exercises validation, serialization, errors and the pool, so the numbers describe the service. In process, the run's configuration is known without a config endpoint and no server has to be started first |
+| Retrieval gate in CI: fail if hit@8 on dev drops more than 1 case below the published result | Recompute the baseline; rerun the LLM on every PR | Search alone is cheap (55 query embeddings) and deterministic enough; 1 case absorbs the query-embedding noise seen in stage 7. It refuses to run if the index was rebuilt since the baseline |
+| `ingestion fetch-rulings` downloads exactly the rulings listed in the index manifest | Share the raw rulings; repeat the browser-seeded collection | Raw rulings name requesters, so they stay out of git; the collection started from searches saved in a browser, which a clone cannot repeat. Fetching numbers already published in a manifest is not enumeration (rule 8) |
+| Provider timeouts and retries are part of the run configuration | Library defaults | Anthropic: 30 s, 2 retries. A timeout changes which questions get an answer, so changing it makes a new run, not the same one |
