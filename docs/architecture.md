@@ -22,7 +22,7 @@ flowchart LR
         TAR --> DB
     end
 
-    UC --> OUT["ClassificationResult<br/>code + citations + confidence<br/>+ disclaimer"]
+    UC --> OUT["ClassificationResult<br/>code or abstention + citations<br/>+ duty rate + disclaimer"]
 
     OBS["Langfuse<br/>traces, cost, latency"] -.-> UC
     EV["evals<br/>real model, scored"] --> UC

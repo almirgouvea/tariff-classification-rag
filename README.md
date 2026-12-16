@@ -4,7 +4,7 @@
 
 A RAG assistant that suggests the US tariff code of an imported product and **cites the customs rulings that support it**, so an analyst can check the answer before the goods ship.
 
-**[▶ Live demo](https://almirgouvea.github.io/tariff-classification-rag/)**: answers recorded from the real system, each next to the code US Customs gave.
+**[▶ Live demo](https://almirgouvea.github.io/tariff-classification-rag/)**: selected test cases the system answered correctly, recorded from the real system and shown next to the code US Customs gave. Every test answer, right or wrong, is in the [published predictions](evals/runs/20261215-195519-rag-vector-test/predictions.jsonl).
 
 [![The demo page: a gallery of products with their suggested codes, then one answer with the rulings it cited](docs/demo.gif)](https://almirgouvea.github.io/tariff-classification-rag/)
 
@@ -30,7 +30,7 @@ When an imported product is declared under the wrong tariff code, customs can ho
 
 Finding the right code means reading the tariff schedule and searching past customs rulings for similar products. This is slow, and getting it wrong is expensive.
 
-The user is a trade compliance analyst who needs **a first classification and the sources to verify it** before the import declaration is filed. Given a product description, the assistant returns the most likely tariff code, the rulings on similar products that support it (with the relevant passage) and the duty rate from the schedule. When the evidence is weak, it says it found nothing instead of guessing.
+The user is a trade compliance analyst who needs **a first classification and the sources to verify it** before the import declaration is filed. Given a product description, the assistant returns the most likely tariff code, the rulings on similar products that support it, when it finds any (with the relevant passage), and the duty rate from the schedule. When the evidence is weak, it says it found nothing instead of guessing.
 
 ## 2. Business Results
 
@@ -44,7 +44,7 @@ On the test set (50 chapter 85 products the system never saw while it was built,
 
 - Against the LLM alone, RAG got 19 cases right that the baseline missed and lost 1 (McNemar p < 0.0001).
 - The LLM alone knew the products but not the current schedule: most of its abstentions were codes that do not exist. With the schedule's lines retrieved next to the rulings, in-scope abstention fell from 42% to 6%.
-- 39 of its 41 citations name a ruling that assigns the code it answered.
+- 39 of its 41 citations name a ruling whose code agrees with the answer at 6 digits. 14 of its 39 correct answers cite no ruling: the prompt asks for none when no retrieved ruling supports the code.
 
 Brackets are 95% confidence intervals. All runs, predictions and metrics are committed in [`evals/runs/`](evals/runs/); the full table, also at 4 and 8 digits, is in [docs/results.md](docs/results.md).
 
@@ -83,12 +83,12 @@ Modules and their boundaries are in [docs/architecture.md](docs/architecture.md)
 
 ## 5. How It Was Evaluated
 
-- **Dev chooses, test reports.** Every comparison and tuning ran on the dev set. The test set was run once for the chosen system, and the code refuses to run it in CI.
+- **Dev chooses, test reports.** Every configuration was chosen and tuned on the dev set. The test set was run once, to report the chosen system against the baseline,, and the code refuses to run it in CI.
 - **No leakage.** The 118 rulings in [`evals/index_exclusions.csv`](evals/index_exclusions.csv) (evaluation cases, their near-duplicates, rulings that revoke or modify them) are checked inside the transaction that builds the index.
 - **Paired comparisons.** With 50 cases a confidence interval is about ±14 points, so two systems are compared on the same cases with an exact McNemar test, which counts only the cases where they disagree.
 - **Decision rules fixed before the run.** A change is adopted only if McNemar p < 0.05 at 6 digits and it gains more cases than it loses.
 - **The search is measured alone first** (hit@k, MRR), and only finalists get a paid LLM run.
-- **Every run is reproducible:** committed with its code commit, the set's hash and its configuration (model, prompt hash, prices), which `--resume` checks.
+- **Every run is traceable:** committed with its code commit, the set's hash and its configuration (model, prompt hash, prices), which `--resume` checks. The model is not deterministic, so a repeat run can differ by a few cases; that is why differences are tested, not eyeballed.
 
 Details and every metric: [docs/results.md](docs/results.md). How the sets were built: [docs/data.md](docs/data.md).
 
@@ -98,21 +98,21 @@ Each challenger ran on the dev set against the chosen vector RAG (82% at 6 digit
 
 | Challenger | Correct at 6 digits (dev) | Gained / lost | McNemar p | Cost / question | Median latency | Why it was rejected |
 | :---- | :----: | :----: | :----: | :----: | :----: | :---- |
-| Hybrid search + Voyage reranking | 82% | 2 / 2 | 1.0 | $0.0019 | 6.0 s | A tie at 2.7× the cost |
-| Agent with 3 read-only tools | 86% | 4 / 2 | 0.69 | $0.0032 | 8.9 s | A gain within noise at 4.6× the cost |
-| Qwen4 35B-A3B (open weights, NVIDIA trial) | 82% | 3 / 3 | 1.0 | free* | 15.5 s | A tie at 3 to 4× the latency |
-| Nemotron 3.5 Lightning 30B-A3B (open weights) | 78% | 2 / 4 | 0.69 | free* | 42.9 s | Behind, at 10× the latency |
+| Hybrid search + Voyage reranking | 82% | 2 / 2 | 1.0 | $0.0019 | 6.0 s | Same score at 2.7× the cost |
+| Agent with 3 read-only tools | 86% | 4 / 2 | 0.69 | $0.0032 | 8.9 s | +4 points, not significant, at 4.5× the cost |
+| Qwen4 35B-A3B (open weights, NVIDIA trial) | 82% | 3 / 3 | 1.0 | free* | 15.5 s | Same score at 3× the latency |
+| Nemotron 3.5 Lightning 30B-A3B (open weights) | 78% | 2 / 4 | 0.69 | free* | 42.9 s | Behind, at 9× the latency |
 
 \* Free on NVIDIA's trial; only the query embedding is paid.
 
-Seven search variants (vector, full-text, hybrid, each with two rerankers) were measured before the hybrid finalist was chosen. The vector search already found the right code in the top 8 for 92% of dev cases, which left little for reranking to fix.
+Seven search variants (vector and hybrid search, each alone and with an NVIDIA or a Voyage reranker, plus full-text search alone) were measured before the hybrid finalist was chosen. The vector search already found the right code in the top 8 for 92% of dev cases, which left little for reranking to fix.
 
 ## 7. Key Design Decisions
 
 | Decision | Alternatives considered | Why |
 | :---- | :---- | :---- |
 | Abstention counts as wrong, and is reported beside accuracy | Accuracy on answered cases only | Saying "not found" is a feature, but accuracy must not rise by answering less |
-| A fixed chain first; an agent only if it beats the chain with numbers | Start with an agent | Classification always follows the same steps; the agent tied at 4.6× the cost |
+| A fixed chain first; an agent only if it beats the chain with numbers | Start with an agent | Classification always follows the same steps; the agent's +4 points on dev were not significant, at 4.5× the cost |
 | Postgres + pgvector, exact search | Qdrant or another vector database; an HNSW index | One database for vectors, full-text search and metadata; about 2,000 chunks scan in milliseconds, and an approximate index would mix index recall into the comparison of models |
 | Rulings split by section (description, analysis, holding) | Fixed 400-token windows | Measured: sections with `voyage-4-large` found the right code in the top 8 for 92% of dev cases, the best of four collections |
 | Search configurations chosen by the search alone; only finalists get an LLM run | An LLM run for every configuration | Search is cheap to measure; LLM runs cost money and are noisy |
@@ -120,15 +120,15 @@ Seven search variants (vector, full-text, hybrid, each with two rerankers) were 
 | Retrieved text in a delimited data block, citations kept only if retrieved | Rulings pasted into the instructions | The classic RAG prompt injection is a document that says "ignore your instructions" |
 | A billed call never raises: refusals and unreadable answers become abstentions with their cost | Let them raise | The run stays complete and its cost stays honest |
 | LangChain interfaces (`BaseChatModel`, `BaseRetriever`) for model and search; own `Protocol` only where LangChain has none | LangChain everywhere; pure ports and adapters | Decouples where it matters without re-wrapping abstractions that are already swappable |
-| Claude Haiku 5.5 kept from baseline to service | Larger Claude models; free open-weight models | Cents per run, so configurations could be compared freely; open models tied at several times the latency |
+| Claude Haiku 5.5 kept from baseline to service | Larger Claude models; free open-weight models | Cents per run, so configurations could be compared freely; the open models matched or trailed it at several times the latency |
 
 All 119 decisions, grouped by theme: [docs/design-decisions.md](docs/design-decisions.md).
 
 ## 8. Engineering and Security
 
-- **Read-only at query time:** the API and the MCP server connect as a role that can only `SELECT`, and refuse to start if their connection could write. The agent's and the MCP server's tools are read-only.
+- **Read-only at query time:** the API and the MCP server connect as a role that can only `SELECT` on the index, and refuse to start if the role is a superuser or can write to the index. The agent's and the MCP server's tools are read-only.
 - **Secrets never reach logs or errors:** keys are `SecretStr`, the database URL is hidden from `repr`, database errors never echo the driver's message, and tests assert that no secret appears in a full traceback.
-- **Cost abuse:** a maximum description length, a cap on retrieved chunks and output tokens, and a per-client rate limit.
+- **Cost abuse:** a maximum description length, a cap on retrieved chunks and output tokens, and rate limits (per client address on the API, per tool on the MCP server).
 - **Safe rendering:** the demo page has no JavaScript, escapes every recorded text and sends a Content Security Policy that allows no script.
 - **Tests and CI:** unit tests mock every provider call, so they run free and offline; integration tests run against the real Docker Compose Postgres; `ruff` and strict `mypy` run on every pull request. A retrieval gate (fail if search quality on dev drops) and a weekly dev run are written for CI and skip until API keys are added as repository secrets.
 
@@ -146,7 +146,7 @@ uv run python -m tariff_classifier.demo build   # render the demo page from the 
 
 ## 10. Conclusion
 
-Retrieval was the change that mattered: from 42% to 78% at 6 digits on unseen products, because it put the current schedule and real precedents in front of the model. Everything tried after it, from reranking to an agent to other models, tied within noise at a higher cost or latency, and the decision rules set before each run kept the simpler system. With 50 cases per set, only large differences are visible; the paired tests make that limit explicit instead of hiding it.
+Retrieval was the change that mattered: from 42% to 78% at 6 digits on unseen products, because it put the current schedule and real precedents in front of the model. Nothing tried after it, from reranking to an agent to other models, showed a significant improvement, and each cost more or was slower, so the decision rules set before each run kept the simpler system. With 50 cases per set, only large differences are visible; the paired tests make that limit explicit instead of hiding it.
 
 ## 11. Next Steps
 
