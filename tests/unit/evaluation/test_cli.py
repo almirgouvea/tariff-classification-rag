@@ -574,7 +574,7 @@ def test_retrieval_variant_goes_to_the_variants_folder(evals: Path) -> None:
     assert searches == [SearchSpec(search="hybrid", rerank="nvidia")]
     result = _json(evals / "retrieval" / "variants" / "windows__fake__all__hybrid+nvidia.json")
     assert (result["search"], result["rerank"]) == ("hybrid", "nvidia")
-    assert result["rerank_model"] == "nvidia/llama-nemotron-rerank-1b-v2"
+    assert result["rerank_model"] == "nvidia/nemotron-3.5-rerank-1b"
     assert (result["candidates"], result["rrf_k"], result["fusion_depth"]) == (30, 60, 50)
     assert not (evals / "retrieval" / "windows__fake__all.json").exists()
 

@@ -16,7 +16,8 @@ from typing import Final, Literal
 from langchain_core.callbacks import CallbackManagerForRetrieverRun
 from langchain_core.documents import BaseDocumentCompressor, Document
 from langchain_core.retrievers import BaseRetriever
-from langchain_nvidia_ai_endpoints import NVIDIARerank
+from langchain_nvidia_ai_endpoints import Model, NVIDIARerank, register_model
+from langchain_nvidia_ai_endpoints._statics import MODEL_TABLE
 from langchain_voyageai import VoyageAIRerank
 from pydantic import ConfigDict
 
@@ -30,9 +31,14 @@ Reranker = Literal["nvidia", "voyage"]
 
 RERANK_CANDIDATES: Final = 30
 RERANK_MODELS: Final[dict[Reranker, str]] = {
-    "nvidia": "nvidia/llama-nemotron-rerank-1b-v2",
+    "nvidia": "nvidia/nemotron-3.5-rerank-1b",
     "voyage": "rerank-3",
 }
+# langchain-nvidia-ai-endpoints 1.5.0 predates this model and only knows rerankers NVIDIA has
+# since retired (HTTP 410), so the model's own trial endpoint is registered here.
+NVIDIA_RERANK_ENDPOINT: Final = (
+    "https://ai.api.nvidia.com/v1/retrieval/nvidia/nemotron-3.5-rerank-1b/reranking"
+)
 # USD per million tokens, checked 2026-12-15. NVIDIA: free trial endpoint. Voyage: list price
 # (the first 200M tokens per Atlas organization are free). Tokens processed per question =
 # question tokens x candidates + candidate tokens.
@@ -52,6 +58,15 @@ def build_reranker(kind: Reranker, settings: Settings) -> BaseDocumentCompressor
         return voyage
     if settings.nvidia_api_key is None:
         raise RetrievalError("NVIDIA_API_KEY is not set: add it to .env")
+    if RERANK_MODELS["nvidia"] not in MODEL_TABLE:
+        register_model(
+            Model(
+                id=RERANK_MODELS["nvidia"],
+                model_type="ranking",
+                client="NVIDIARerank",
+                endpoint=NVIDIA_RERANK_ENDPOINT,
+            )
+        )
     # top_n defaults to 5: ask for every candidate, the retriever keeps k.
     nvidia: BaseDocumentCompressor = NVIDIARerank(
         model=RERANK_MODELS["nvidia"],
