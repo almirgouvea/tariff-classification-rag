@@ -46,7 +46,17 @@ INVALID: Final = {
 }
 
 
+def configure_logging() -> None:
+    """Print the per-request lines under uvicorn, which configures only its own loggers."""
+    if not log.handlers:
+        handler = logging.StreamHandler()
+        handler.setFormatter(logging.Formatter("%(levelname)-9s %(message)s"))
+        log.addHandler(handler)
+    log.setLevel(logging.INFO)
+
+
 def _default_load() -> Service:
+    configure_logging()
     return load_service(ServiceSettings(), Path("data"))
 
 

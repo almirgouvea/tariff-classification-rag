@@ -14,6 +14,7 @@ import pytest
 from fastapi.testclient import TestClient
 from psycopg_pool import PoolTimeout
 
+import tariff_classifier.api.app as app_module
 from tariff_classifier.api.app import create_app
 from tariff_classifier.api.service import Service
 from tariff_classifier.domain.models import HTSCode
@@ -273,3 +274,14 @@ def test_health_is_not_rate_limited(client_for: Callable[..., TestClient]) -> No
     limiter = RateLimiter(per_minute=1, per_day=1, now=lambda: datetime(2026, 12, 15, tzinfo=UTC))
     client = client_for(dataclasses.replace(fake_service(), limiter=limiter))
     assert [client.get("/health").status_code for _ in range(3)] == [200, 200, 200]
+
+
+def test_service_logs_reach_the_console_under_uvicorn(monkeypatch: pytest.MonkeyPatch) -> None:
+    # uvicorn configures only its own loggers: without this, the per-request lines are dropped.
+    logger = logging.getLogger("tariff_classifier.api")
+    monkeypatch.setattr(logger, "handlers", [])
+    monkeypatch.setattr(logger, "level", logging.NOTSET)
+    app_module.configure_logging()
+    app_module.configure_logging()
+    assert logger.getEffectiveLevel() == logging.INFO
+    assert len(logger.handlers) == 1
