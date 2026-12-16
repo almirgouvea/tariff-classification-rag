@@ -4,7 +4,11 @@
 
 A RAG assistant that suggests the tariff classification of an imported product and **cites the customs rulings that support it**, so an analyst can check the answer before the goods ship.
 
-> **Status:** stage 11 of 12 is done. Vector RAG over 256 chapter 85 rulings and the HTS scores 78% at 6 digits on the test set (42% for the LLM alone), and it runs as a local FastAPI service on a read-only database role. A tool-using agent scored 86% on dev against the chain's 82%, a gain within noise at 4.6 times the cost, so the chain stays. Two free open-weight models in the same pipeline tie or trail Claude Haiku on dev (82% and 78% against 82%) at 4 to 10 times the latency, so Haiku stays. The service also runs as a local MCP server, so MCP clients such as Claude Code can use it. See the [results](#results) and the [roadmap](#roadmap).
+> **Status:** all 12 stages are done. Vector RAG over 256 chapter 85 rulings and the HTS scores 78% at 6 digits on the test set (42% for the LLM alone), and it runs as a local FastAPI service on a read-only database role. A tool-using agent scored 86% on dev against the chain's 82%, a gain within noise at 4.6 times the cost, so the chain stays. Two free open-weight models in the same pipeline tie or trail Claude Haiku on dev (82% and 78% against 82%) at 4 to 10 times the latency, so Haiku stays. The service also runs as a local MCP server, so MCP clients such as Claude Code can use it. See the [results](#results) and the [roadmap](#roadmap).
+
+**Demo:** [live page](https://almirgouvea.github.io/tariff-classification-rag/), with answers recorded from the real system. It shows selected test cases the system got right, each next to CBP's own ruling; every answer, right or wrong, is in the [results](#results).
+
+![The demo page: a gallery of products with their suggested codes, then one answer with the rulings it cited](docs/demo.gif)
 
 ## The problem
 
@@ -340,7 +344,7 @@ Each stage ends with something working. No improvement is accepted without a num
 | 9 ✅ | LangChain agent with 3 tools | Does the agent beat the chain? Process adherence (searched, verified the code, rulings grounded) |
 | 10 ✅ | Second model provider: Claude vs. two open-weight model families (Nemotron, Qwen) via NVIDIA | Accuracy, tokens and latency per question |
 | 11 ✅ | MCP server exposing the tools | Works in an MCP client |
-| 12 | Demo, write-up and video | — |
+| 12 ✅ | Static demo, GIF and write-up | — |
 
 ## Results
 
@@ -657,3 +661,8 @@ uv run python -m tariff_classifier.evaluation run --classifier rag-vector \
 | Every tool catches its own errors and returns a generic message | Let the SDK report exceptions | The SDK would log the full traceback, which can contain the database URL or a key (rule 7). The client gets "unavailable" or an internal error with a request id; the log gets the exception class |
 | The tool logic shared with the agent as stateless functions | A second copy for MCP | The agent and the MCP tools return the same text, so the agent's runs stay comparable and a fix lands in both |
 | Traces record a failed step with its exception class, not its message (`RedactingCallbackHandler`) | Langfuse's handler as is | Langfuse stores `str(error)` as the status of a failed step, and a provider or database message can hold a key or part of the database URL (rule 7). The class says what failed; the detail stays out of an external service |
+| A static demo page built from recorded answers | A hosted API or chat app; a notebook | A hosted service needs keys, a database and a budget open to the internet. The page needs none, and the recorder runs the real service once (`demo record`) |
+| GitHub Pages, built by CI from the committed answers | Commit the built HTML; another host | The page is rebuilt from `demo/answers.json` on every push to main, so it can't drift from the code that renders it, and the build has no secret |
+| No JavaScript; every recorded text escaped; a CSP that allows no script | Render passages as Markdown or HTML | Ruling text and model output are data, not markup. Links go only to CBP pages rebuilt from a validated ruling number |
+| The examples are test cases the system answered correctly, labelled as selected and shown next to CBP's answer | Invented products; random test cases | A demo shows what the system does; the accuracy comes from the results table. Showing CBP's code makes each example checkable |
+| A GIF made from page screenshots instead of a narrated video | A screen-recorded video | It is reproducible from a script, plays on the README, and weighs under 1 MB |
