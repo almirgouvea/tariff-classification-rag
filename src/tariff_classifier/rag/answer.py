@@ -46,6 +46,24 @@ class RagAnswer(BaseModel):
     )
 
 
+def stop_reason(raw: object) -> str | None:
+    """Why the provider stopped, in Anthropic's words, from either metadata format.
+
+    Anthropic reports `stop_reason` ("end_turn", "max_tokens", "refusal"). OpenAI-format APIs
+    (NVIDIA's included) report `finish_reason` ("stop", "length") and a `refusal` text; a cut
+    answer becomes "max_tokens" and a refusal "refusal", so one rule covers every provider.
+    """
+    if not isinstance(raw, AIMessage):
+        return None
+    metadata = raw.response_metadata
+    if metadata.get("stop_reason") == "refusal" or metadata.get("refusal"):
+        return "refusal"
+    reason = metadata.get("stop_reason") or metadata.get("finish_reason")
+    if reason == "length":
+        return "max_tokens"
+    return str(reason) if reason is not None else None
+
+
 def read_answer[A: BaseModel](
     result: Mapping[str, Any], answer_type: type[A], valid_codes: frozenset[str], price: Price
 ) -> tuple[HTSCode | AbstainReason, A | None, float | None]:
@@ -64,13 +82,22 @@ def read_answer[A: BaseModel](
         usage["output_tokens"] if usage else None,
     )
     parsed = result.get("parsed")
-    stop_reason = raw.response_metadata.get("stop_reason") if isinstance(raw, AIMessage) else None
-    if stop_reason == "refusal":
+    stop = stop_reason(raw)
+    if stop == "refusal":
         return "refused", None, cost
-    if stop_reason == "max_tokens" or not isinstance(parsed, answer_type):
+    if stop == "max_tokens" or not isinstance(parsed, answer_type):
         return "unparsable", None, cost
     code: str | None = getattr(parsed, "code", None)
     return resolve_code(code, valid_codes), parsed, cost
+
+
+def usage_tokens(result: Mapping[str, Any]) -> tuple[int | None, int | None]:
+    """The input and output tokens the provider reported for one call, if it did."""
+    raw = result.get("raw")
+    usage = raw.usage_metadata if isinstance(raw, AIMessage) else None
+    if not usage:
+        return None, None
+    return usage["input_tokens"], usage["output_tokens"]
 
 
 def normalize_ruling(number: str) -> str:

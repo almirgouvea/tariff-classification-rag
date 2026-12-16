@@ -79,9 +79,10 @@ def _predict(case: EvalCase, classify: Classify, clock: Callable[[], float]) -> 
     try:
         result = classify(case.description)
     except Exception as error:  # the run goes on; only the class name is kept (rule 7)
-        return Prediction(
-            id=case.id, code=None, latency_s=clock() - start, error=type(error).__name__
-        )
+        # An integer HTTP status is kept too (a retired model, 410, is not rate limiting, 429).
+        status = getattr(error, "status_code", None)
+        label = type(error).__name__ + (f":{status}" if isinstance(status, int) else "")
+        return Prediction(id=case.id, code=None, latency_s=clock() - start, error=label)
     return Prediction(
         id=case.id,
         code=str(result.code) if result.code is not None else None,
@@ -90,6 +91,8 @@ def _predict(case: EvalCase, classify: Classify, clock: Callable[[], float]) -> 
         latency_s=clock() - start,
         abstain_reason=result.abstain_reason,
         steps=result.steps,
+        input_tokens=result.input_tokens,
+        output_tokens=result.output_tokens,
     )
 
 

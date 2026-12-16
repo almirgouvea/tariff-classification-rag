@@ -32,7 +32,7 @@ from tariff_classifier.agent.prompt import AGENT_SYSTEM_PROMPT, build_agent_mess
 from tariff_classifier.agent.tools import QuestionState, make_tools
 from tariff_classifier.domain.models import AbstainReason, Classification, HTSCode
 from tariff_classifier.hts_table import HtsTable
-from tariff_classifier.rag.answer import RagAnswer, resolve_code, valid_citations
+from tariff_classifier.rag.answer import RagAnswer, resolve_code, stop_reason, valid_citations
 from tariff_classifier.rag.pricing import Price, cost_usd
 from tariff_classifier.retrieval.vector import RulingReader
 
@@ -68,13 +68,19 @@ class CallLedger(BaseCallbackHandler):
                 ):
                     message = generation.message
         usage = message.usage_metadata if message is not None else None
-        stop = message.response_metadata.get("stop_reason") if message is not None else None
+        stop = stop_reason(message)
         with self._lock:
             if usage:
                 self.usage.append((usage["input_tokens"], usage["output_tokens"]))
             self.stop_reasons.append(stop)
         calls = [(c["name"], c["args"]) for c in message.tool_calls] if message is not None else []
         self._state.model_turn(calls)
+
+    def tokens(self) -> tuple[int | None, int | None]:
+        """Input and output tokens summed over the calls that reported usage."""
+        if not self.usage:
+            return None, None
+        return sum(i for i, _ in self.usage), sum(o for _, o in self.usage)
 
     def cost(self, price: Price) -> float | None:
         costs = [cost_usd(price, i, o) for i, o in self.usage]
@@ -143,20 +149,26 @@ class AgentClassifier:
                 outcome = "step_limit"
         if "refusal" in ledger.stop_reasons:
             outcome, parsed = "refused", None
-        elif "max_tokens" in ledger.stop_reasons[-1:]:
+        elif outcome != "step_limit" and "max_tokens" in ledger.stop_reasons[-1:]:
+            # A cut final answer is unparsable; a cut tool turn that ends at the call limit is
+            # still the limit's doing.
             outcome, parsed = "unparsable", None
         llm_cost = ledger.cost(self._price)
         query_cost = state.query_tokens * self._query_price_per_mtok / 1_000_000
         cost = llm_cost + query_cost if llm_cost is not None else None
         steps = tuple(state.steps)
         documents = tuple(state.documents)
+        tokens_in, tokens_out = ledger.tokens()
+        tokens = {"input_tokens": tokens_in, "output_tokens": tokens_out}
         if not isinstance(outcome, HTSCode):
             abstained = Classification(
-                code=None, abstain_reason=outcome, cost_usd=cost, steps=steps
+                code=None, abstain_reason=outcome, cost_usd=cost, steps=steps, **tokens
             )
             return AgentResult(abstained, documents)
         cited = valid_citations(parsed.cited_rulings if parsed else [], state.seen_rulings)
-        answered = Classification(code=outcome, cited_rulings=cited, cost_usd=cost, steps=steps)
+        answered = Classification(
+            code=outcome, cited_rulings=cited, cost_usd=cost, steps=steps, **tokens
+        )
         return AgentResult(answered, documents)
 
 

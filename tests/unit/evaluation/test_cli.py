@@ -536,6 +536,63 @@ def test_resume_refuses_a_rebuilt_collection(
     assert "changed config" in capsys.readouterr().err
 
 
+def _rag_model(fail_on: str | None = None) -> Factory:
+    """A rag-vector stand-in whose config, like the real one, carries the chosen model."""
+
+    def factory(context: FactoryContext) -> Classifier:
+        def classify(text: str) -> Classification:
+            if fail_on and fail_on in text:
+                raise ConnectionError("network down")
+            code = ANSWERS[text]
+            return Classification(code=HTSCode.parse(code) if code else None)
+
+        return Classifier(classify, {"collection": "windows__fake", "model": context.model})
+
+    return factory
+
+
+def test_cli_model_only_for_rag_vector(evals: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    assert run(evals, "run", "--classifier", "perfect", "--model", "qwen/qwen4-35b-a3b") == 1
+    assert "--model only applies to rag-vector" in capsys.readouterr().err
+    assert not (evals / "runs").exists()
+
+
+def test_cli_unknown_model_is_refused(evals: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    argv = ["run", "--classifier", "rag-vector", "--collection", "windows__fake"]
+    with pytest.raises(SystemExit) as excinfo:
+        run(evals, *argv, "--model", "gpt-x", classifiers={"rag-vector": _rag_model()})
+    assert excinfo.value.code == 2
+    err = capsys.readouterr().err
+    assert "gpt-x" in err and "qwen/qwen4-35b-a3b" in err
+
+
+def test_resume_with_another_model_is_refused(
+    evals: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    argv = ["run", "--classifier", "rag-vector", "--collection", "windows__fake"]
+    first = {"rag-vector": _rag_model(fail_on="N2")}
+    assert run(evals, *argv, "--model", "qwen/qwen4-35b-a3b", classifiers=first) == 1
+    capsys.readouterr()
+    run_id = "20261209-120000-rag-vector-dev"
+    again = {"rag-vector": _rag_model()}
+    other = "nvidia/nemotron-3.5-lightning-30b-a3b"
+    assert run(evals, *argv, "--model", other, "--resume", run_id, classifiers=again) == 1
+    assert f"run {run_id} used model qwen/qwen4-35b-a3b" in capsys.readouterr().err
+
+
+def test_resume_without_model_keeps_the_runs_model(
+    evals: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    argv = ["run", "--classifier", "rag-vector", "--collection", "windows__fake"]
+    first = {"rag-vector": _rag_model(fail_on="N2")}
+    assert run(evals, *argv, "--model", "qwen/qwen4-35b-a3b", classifiers=first) == 1
+    run_id = "20261209-120000-rag-vector-dev"
+    again = {"rag-vector": _rag_model()}
+    assert run(evals, *argv, "--resume", run_id, classifiers=again) == 0
+    run_json = _json(evals / "runs" / run_id / "run.json")
+    assert run_json["config"]["model"] == "qwen/qwen4-35b-a3b"
+
+
 class Failing(BaseRetriever):
     def _get_relevant_documents(
         self, query: str, *, run_manager: CallbackManagerForRetrieverRun
@@ -917,3 +974,23 @@ def test_report_prints_process_lines() -> None:
     text = _table(with_steps)
     assert any(line.startswith("process: searched") for line in text.splitlines())
     assert "tool use: search 1, hts_lookup 1" in text
+
+
+def test_report_prints_tokens_only_when_present() -> None:
+    from tariff_classifier.evaluation.cli import _table
+    from tariff_classifier.evaluation.scoring import score
+
+    from .cases import case, pred
+
+    cases = [case("N1", "8516.50.0060"), case("N2", "8516.50.0060")]
+    plain = score(cases, {k: pred(k, "8516.50.0060") for k in ("N1", "N2")})
+    assert "tokens per question" not in _table(plain)
+    counted = {
+        "N1": pred("N1", "8516.50.0060").model_copy(
+            update={"input_tokens": 100, "output_tokens": 10}
+        ),
+        "N2": pred("N2", "8516.50.0060").model_copy(
+            update={"input_tokens": 300, "output_tokens": 30}
+        ),
+    }
+    assert "tokens per question: input mean 200, output mean 20" in _table(score(cases, counted))

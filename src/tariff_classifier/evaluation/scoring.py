@@ -8,7 +8,7 @@ Out-of-scope cases are right only when the system abstains.
 import math
 import statistics
 from collections import Counter
-from collections.abc import Mapping, Sequence
+from collections.abc import Iterable, Mapping, Sequence
 
 from pydantic import BaseModel, ConfigDict
 
@@ -34,6 +34,8 @@ class Prediction(BaseModel):
     error: str | None = None
     abstain_reason: AbstainReason | None = None
     steps: tuple[str, ...] = ()
+    input_tokens: int | None = None
+    output_tokens: int | None = None
 
     @property
     def abstained(self) -> bool:
@@ -79,6 +81,8 @@ class Metrics(BaseModel):
     latency_mean_s: float | None
     latency_median_s: float | None
     latency_p95_s: float | None
+    input_tokens_mean: float | None = None  # over the predictions that report tokens
+    output_tokens_mean: float | None = None
     citations: CitationMetrics | None = None
     process: "ProcessMetrics | None" = None
 
@@ -177,6 +181,11 @@ def score_citations(
     )
 
 
+def _mean_of(values: Iterable[int | None]) -> float | None:
+    known = [v for v in values if v is not None]
+    return statistics.fmean(known) if known else None
+
+
 def score(
     cases: Sequence[EvalCase],
     predictions: Mapping[str, Prediction],
@@ -221,6 +230,8 @@ def score(
         latency_mean_s=statistics.fmean(latencies) if latencies else None,
         latency_median_s=statistics.median(latencies) if latencies else None,
         latency_p95_s=_p95(latencies) if latencies else None,
+        input_tokens_mean=_mean_of(p.input_tokens for p in present),
+        output_tokens_mean=_mean_of(p.output_tokens for p in present),
         citations=(
             score_citations(cases, predictions, ruling_codes) if ruling_codes is not None else None
         ),

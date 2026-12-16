@@ -4,6 +4,7 @@ import json
 import traceback
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
+from dataclasses import replace
 from datetime import UTC, datetime
 from functools import partial
 from pathlib import Path
@@ -18,7 +19,8 @@ from langchain_core.retrievers import BaseRetriever
 from langchain_core.runnables import RunnableConfig, RunnableLambda
 from pydantic import BaseModel, SecretStr
 
-from tariff_classifier.config import Settings
+from tariff_classifier.assembly import BuildOther
+from tariff_classifier.config import ProviderSettings, Settings
 from tariff_classifier.evaluation import registry
 from tariff_classifier.evaluation.registry import (
     K_PROMPT,
@@ -33,6 +35,7 @@ from tariff_classifier.ingestion.embedding import EMBEDDINGS, EmbeddingSpec
 from tariff_classifier.rag import tracing
 from tariff_classifier.rag.answer import RagAnswer
 from tariff_classifier.rag.llm_only import StructuredModel
+from tariff_classifier.rag.models import ModelSpec
 from tariff_classifier.rag.prompt import rag_prompt_sha256
 from tariff_classifier.retrieval.search import DEFAULT_SEARCH, SearchSpec
 from tariff_classifier.retrieval.vector import Sources, StoredCollection
@@ -326,4 +329,63 @@ def test_missing_reranker_key_is_a_run_error_without_secrets(
     with pytest.raises(RunError) as excinfo:
         factory(_context(data_dir, search=SearchSpec(rerank="nvidia")))
     assert "NVIDIA_API_KEY" in str(excinfo.value)
+    assert "LEAK" not in "".join(traceback.format_exception(excinfo.value))
+
+
+NEMOTRON = "nvidia/nemotron-3.5-lightning-30b-a3b"
+NVIDIA = "nvapi-LEAK-4"
+
+
+def _nvidia_model(
+    seen: list[Any],
+) -> BuildOther:
+    def build(
+        spec: ModelSpec, settings: ProviderSettings, schema: type[RagAnswer]
+    ) -> StructuredModel:
+        assert schema is RagAnswer
+        seen.append(spec.model_id)
+        return _model(seen)(SecretStr("unused"), schema)
+
+    return build
+
+
+def _never(api_key: SecretStr, schema: type[RagAnswer]) -> StructuredModel:
+    raise AssertionError("the Anthropic model must not be built for a NVIDIA model")
+
+
+def test_rag_vector_with_a_nvidia_model(data_dir: Path) -> None:
+    seen: list[Any] = []
+    settings = _settings(anthropic=None).model_copy(update={"nvidia_api_key": SecretStr(NVIDIA)})
+    factory = make_rag_vector(
+        lambda: settings, _never, _fake_open(_stored()), build_other=_nvidia_model(seen)
+    )
+    context = replace(_context(data_dir), model=NEMOTRON)
+    classifier = factory(context)
+    result = classifier.classify("a router")
+    assert str(result.code) == "8517.62.0090"
+    assert classifier.config["model"] == NEMOTRON and classifier.config["provider"] == "nvidia"
+    assert seen[0] == NEMOTRON
+    assert seen[1][1]["langfuse_tags"] == ["rag-vector", "dev", COLLECTION, NEMOTRON]
+    assert "LEAK" not in json.dumps(classifier.config)
+
+
+def test_nvidia_model_missing_key_is_a_run_error_without_secrets(data_dir: Path) -> None:
+    opened: list[tuple[str, Sources, int]] = []
+    factory = make_rag_vector(_settings, _model(), _fake_open(_stored(), opened))
+    with pytest.raises(RunError) as excinfo:
+        factory(replace(_context(data_dir), model=NEMOTRON))
+    assert "NVIDIA_API_KEY" in str(excinfo.value)
+    assert opened == []  # no database connection before the keys are checked
+    assert "LEAK" not in "".join(traceback.format_exception(excinfo.value))
+
+
+def test_nvidia_model_setup_error_is_a_run_error_without_secrets(data_dir: Path) -> None:
+    def broken(spec: ModelSpec, settings: ProviderSettings, schema: type[RagAnswer]) -> Any:
+        raise Exception("[401] Unauthorized\nkey nvapi-LEAK-4 was rejected")
+
+    settings = _settings(anthropic=None).model_copy(update={"nvidia_api_key": SecretStr(NVIDIA)})
+    factory = make_rag_vector(lambda: settings, _never, _fake_open(_stored()), build_other=broken)
+    with pytest.raises(RunError) as excinfo:
+        factory(replace(_context(data_dir), model=NEMOTRON))
+    assert str(excinfo.value) == "model setup failed (Exception)"
     assert "LEAK" not in "".join(traceback.format_exception(excinfo.value))

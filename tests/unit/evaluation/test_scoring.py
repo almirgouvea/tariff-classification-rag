@@ -152,3 +152,16 @@ def test_hts_lookup_prefix_shorter_than_four_digits_does_not_verify() -> None:
 def test_process_metrics_absent_without_steps() -> None:
     metrics = score([case("N1", CODE)], {"N1": pred("N1", CODE)})
     assert metrics.process is None
+
+
+def test_token_means_skip_missing_counts() -> None:
+    cases = [case("N1", CODE), case("N2", CODE), case("N3", CODE)]
+    predictions = {
+        "N1": pred("N1", CODE).model_copy(update={"input_tokens": 100, "output_tokens": 10}),
+        "N2": pred("N2", CODE).model_copy(update={"input_tokens": 300, "output_tokens": 30}),
+        "N3": pred("N3", CODE),
+    }
+    metrics = score(cases, predictions)
+    assert (metrics.input_tokens_mean, metrics.output_tokens_mean) == (200.0, 20.0)
+    plain = score(cases, {k: pred(k, CODE) for k in ("N1", "N2", "N3")})
+    assert (plain.input_tokens_mean, plain.output_tokens_mean) == (None, None)

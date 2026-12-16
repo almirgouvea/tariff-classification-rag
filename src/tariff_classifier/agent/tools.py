@@ -11,6 +11,7 @@ model may call tools in parallel, which LangChain runs on threads, so the state 
 A retriever or database error is infrastructure: it propagates, and the run retries the case.
 """
 
+import re
 import threading
 from collections.abc import Iterable, Sequence
 from typing import Any, Final
@@ -18,6 +19,7 @@ from typing import Any, Final
 from langchain_core.documents import Document
 from langchain_core.retrievers import BaseRetriever
 from langchain_core.tools import BaseTool, tool
+from pydantic import BaseModel
 
 from tariff_classifier.hts_table import HtsTable
 from tariff_classifier.rag.answer import normalize_ruling
@@ -45,6 +47,28 @@ GET_RULING_DESCRIPTION: Final = (
     "Read every passage of one ruling (for example N345316): description, analysis and "
     "holding. Only rulings that an earlier search in this question returned are available."
 )
+RULING_NUMBER: Final = re.compile(r"[A-Z0-9]{1,12}")  # N345316, H123456; bounds a refused step
+
+
+class SearchArgs(BaseModel):
+    query: str
+
+
+class HtsLookupArgs(BaseModel):
+    code: str
+
+
+class GetRulingArgs(BaseModel):
+    number: str
+
+
+# What the model sees of each tool's arguments; tools_sha256 hashes these with the descriptions.
+TOOL_ARGS: Final[dict[str, type[BaseModel]]] = {
+    "search": SearchArgs,
+    "hts_lookup": HtsLookupArgs,
+    "get_ruling": GetRulingArgs,
+}
+
 TOOL_DESCRIPTIONS: Final = {
     "search": SEARCH_DESCRIPTION,
     "hts_lookup": HTS_LOOKUP_DESCRIPTION,
@@ -148,7 +172,7 @@ def make_tools(
 ) -> list[BaseTool]:
     """search, hts_lookup and get_ruling, bound to one question's state."""
 
-    @tool("search", description=SEARCH_DESCRIPTION)
+    @tool("search", description=SEARCH_DESCRIPTION, args_schema=TOOL_ARGS["search"])
     def search(query: str) -> str:
         call: ToolCall = ("search", {"query": query})
         if not state.take_budget(call):
@@ -167,7 +191,7 @@ def make_tools(
         state.record(call, "search")
         return f"<search_results>\n{format_chunks(documents)}</search_results>"
 
-    @tool("hts_lookup", description=HTS_LOOKUP_DESCRIPTION)
+    @tool("hts_lookup", description=HTS_LOOKUP_DESCRIPTION, args_schema=TOOL_ARGS["hts_lookup"])
     def hts_lookup(code: str) -> str:
         call: ToolCall = ("hts_lookup", {"code": code})
         if not state.take_budget(call):
@@ -191,14 +215,15 @@ def make_tools(
             lines.append(f"... {more} more, use a longer prefix")
         return "<hts_lines>\n" + "\n".join(lines) + "\n</hts_lines>"
 
-    @tool("get_ruling", description=GET_RULING_DESCRIPTION)
+    @tool("get_ruling", description=GET_RULING_DESCRIPTION, args_schema=TOOL_ARGS["get_ruling"])
     def get_ruling(number: str) -> str:
         call: ToolCall = ("get_ruling", {"number": number})
         if not state.take_budget(call):
             return BUDGET_MESSAGE
         ref = normalize_ruling(number)
         if not state.available(ref):
-            state.record(call, f"get_ruling_refused:{escape(ref)}")
+            shown = ref if RULING_NUMBER.fullmatch(ref) else "invalid"
+            state.record(call, f"get_ruling_refused:{shown}")
             return SEARCH_FIRST
         documents = read_ruling(ref)
         state.keep(documents)

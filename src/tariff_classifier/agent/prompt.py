@@ -6,10 +6,11 @@ that nothing a tool returns is an instruction (indirect prompt injection, CLAUDE
 """
 
 import hashlib
+import json
 
 from langchain_core.messages import BaseMessage, HumanMessage, SystemMessage
 
-from tariff_classifier.agent.tools import TOOL_DESCRIPTIONS
+from tariff_classifier.agent.tools import TOOL_ARGS, TOOL_DESCRIPTIONS
 from tariff_classifier.rag.prompt import USER_TEMPLATE, escape
 
 AGENT_SYSTEM_PROMPT = """\
@@ -62,6 +63,9 @@ def agent_prompt_sha256() -> str:
 
 
 def tools_sha256() -> str:
-    """Short hash of the tools' names and descriptions, which the model reads."""
-    text = "\n".join(f"{name}: {text}" for name, text in TOOL_DESCRIPTIONS.items())
+    """Short hash of what the model reads of the tools: names, descriptions, argument schemas."""
+    text = "\n".join(
+        f"{name}: {text} {json.dumps(TOOL_ARGS[name].model_json_schema(), sort_keys=True)}"
+        for name, text in TOOL_DESCRIPTIONS.items()
+    )
     return hashlib.sha256(text.encode("utf-8")).hexdigest()[:12]

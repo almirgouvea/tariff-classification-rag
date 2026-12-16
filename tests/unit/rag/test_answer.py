@@ -7,6 +7,8 @@ from tariff_classifier.rag.answer import (
     RagAnswer,
     read_answer,
     resolve_code,
+    stop_reason,
+    usage_tokens,
     valid_citations,
 )
 from tariff_classifier.rag.pricing import PRICES
@@ -106,3 +108,51 @@ def test_read_answer_matches_the_llm_only_rules() -> None:
     assert read_answer(_result(invented), LlmAnswer, valid, price)[0] == "invalid_code"
     rag = RagAnswer(code="8517.62.0090", rationale="r", cited_rulings=["N1"])
     assert read_answer(_result(rag), LlmAnswer, valid, price)[0] == "unparsable"  # wrong type
+
+
+def test_usage_tokens_reads_usage_metadata() -> None:
+    assert usage_tokens(_result(None)) == (800, 1200)
+    assert usage_tokens({"raw": None, "parsed": None}) == (None, None)
+    assert usage_tokens({"raw": AIMessage(content="")}) == (None, None)
+
+
+@pytest.mark.parametrize(
+    ("metadata", "expected"),
+    [
+        ({"stop_reason": "end_turn"}, "end_turn"),
+        ({"stop_reason": "refusal"}, "refusal"),
+        ({"stop_reason": "max_tokens"}, "max_tokens"),
+        ({"finish_reason": "stop"}, "stop"),
+        ({"finish_reason": "length"}, "max_tokens"),
+        ({"finish_reason": "stop", "refusal": "I can't help with that"}, "refusal"),
+        ({"finish_reason": "stop", "refusal": None}, "stop"),
+        ({}, None),
+    ],
+)
+def test_stop_reason_reads_both_formats(metadata: dict[str, object], expected: str | None) -> None:
+    assert stop_reason(AIMessage(content="", response_metadata=metadata)) == expected
+    assert stop_reason(None) is None
+
+
+def _openai_result(parsed: object, **metadata: object) -> dict[str, object]:
+    raw = AIMessage(
+        content="",
+        usage_metadata={"input_tokens": 800, "output_tokens": 1200, "total_tokens": 2000},
+        response_metadata=metadata,
+    )
+    return {"raw": raw, "parsed": parsed, "parsing_error": None}
+
+
+def test_read_answer_openai_format_length_is_unparsable() -> None:
+    ok = LlmAnswer(code="8517.62.0090", rationale="r")
+    price = PRICES["claude-haiku-5-5"]
+    result = _openai_result(ok, finish_reason="length")
+    outcome, parsed, cost = read_answer(result, LlmAnswer, frozenset({"8517620090"}), price)
+    assert outcome == "unparsable" and parsed is None and cost == pytest.approx(0.00068)
+
+
+def test_read_answer_openai_format_refusal_is_refused() -> None:
+    price = PRICES["claude-haiku-5-5"]
+    result = _openai_result(None, finish_reason="stop", refusal="no")
+    outcome, _, cost = read_answer(result, LlmAnswer, frozenset(), price)
+    assert outcome == "refused" and cost == pytest.approx(0.00068)

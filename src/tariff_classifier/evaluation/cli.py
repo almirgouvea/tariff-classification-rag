@@ -55,6 +55,7 @@ from tariff_classifier.evaluation.scoring import (
     compare,
     score,
 )
+from tariff_classifier.rag.models import DEFAULT_MODEL, MODELS
 from tariff_classifier.retrieval.hybrid import FUSION_DEPTH, RRF_K
 from tariff_classifier.retrieval.rerank import RERANK_CANDIDATES, RERANK_MODELS
 from tariff_classifier.retrieval.search import DEFAULT_SEARCH, VARIANTS, SearchSpec
@@ -105,6 +106,11 @@ def _table(metrics: Metrics) -> str:
         f"cost total {_num(metrics.cost_total_usd, '$', 4)}, "
         f"mean {_num(metrics.cost_mean_usd, '$', 4)} per question"
     )
+    if metrics.input_tokens_mean is not None and metrics.output_tokens_mean is not None:
+        lines.append(
+            f"tokens per question: input mean {metrics.input_tokens_mean:.0f}, "
+            f"output mean {metrics.output_tokens_mean:.0f}"
+        )
     lines.append(
         f"latency median {_num(metrics.latency_median_s, '', 3)} s, "
         f"p95 {_num(metrics.latency_p95_s, '', 3)} s, mean {_num(metrics.latency_mean_s, '', 3)} s"
@@ -149,6 +155,16 @@ def _cases_for(evals_dir: Path, info: RunInfo) -> list[EvalCase]:
     return load_cases(path)
 
 
+def _model_for(args: argparse.Namespace, previous: RunInfo | None) -> str:
+    """The model to run: --model, else on --resume the run's own, else the default."""
+    if args.classifier != "rag-vector":
+        return DEFAULT_MODEL
+    used = previous.config.get("model") if previous is not None else None
+    if args.model is not None and used is not None and args.model != used:
+        raise _Refused(f"run {previous.run_id if previous else ''} used model {used}")
+    return args.model or used or DEFAULT_MODEL
+
+
 def _run(
     args: argparse.Namespace,
     data_dir: Path,
@@ -174,6 +190,8 @@ def _run(
         raise _Refused("rag-agent uses the chosen search: no --search, --rerank or --sources")
     if args.classifier != "rag-vector" and (args.search or args.rerank):
         raise _Refused("--search and --rerank only apply to rag-vector")
+    if args.classifier != "rag-vector" and args.model is not None:
+        raise _Refused("--model only applies to rag-vector")
     previous: RunInfo | None = None
     if args.resume:
         _, previous = _load_run(runs, args.resume)
@@ -212,6 +230,7 @@ def _run(
         collection=args.collection,
         sources=args.sources,
         search=_search_spec(args),
+        model=_model_for(args, previous),
     )
     classifier = classifiers[args.classifier](context)
     try:
@@ -557,6 +576,12 @@ def main(
     run.add_argument("--collection", help="rag-vector and rag-api: the collection to search")
     run.add_argument("--sources", choices=["all", "rulings"], default="all", help="rag-vector only")
     _add_search_flags(run)
+    run.add_argument(
+        "--model",
+        choices=list(MODELS),
+        default=None,
+        help=f"rag-vector only; default {DEFAULT_MODEL}",
+    )
     report = commands.add_parser("report", help="recompute and show the metrics of a run")
     report.add_argument("run_id")
     pair = commands.add_parser("compare", help="compare two runs case by case")

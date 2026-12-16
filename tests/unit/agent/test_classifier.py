@@ -1,6 +1,7 @@
 """The agent classifier (stage 9) with a scripted model: no provider is ever called."""
 
 import json
+from collections.abc import Callable
 
 import pytest
 from langchain_core.callbacks import CallbackManagerForRetrieverRun
@@ -10,6 +11,7 @@ from langchain_core.retrievers import BaseRetriever
 from pydantic import SecretStr
 
 from tariff_classifier.agent.classifier import MAX_MODEL_CALLS, AgentClassifier
+from tariff_classifier.agent.tools import MAX_TOOL_CALLS
 from tariff_classifier.domain.models import HTSCode
 from tariff_classifier.hts_table import HtsEntry, HtsTable
 from tariff_classifier.rag.llm_only import build_chat_model
@@ -56,12 +58,20 @@ DOCS = [
 ]
 
 
-def classifier(chat: ScriptedChat, retriever: BaseRetriever | None = None) -> AgentClassifier:
+def read_text(ref: str) -> list[Document]:
+    return [Document(page_content=f"text {ref}", metadata={"ref": ref})]
+
+
+def classifier(
+    chat: ScriptedChat,
+    retriever: BaseRetriever | None = None,
+    read_ruling: Callable[[str], list[Document]] = read_text,
+) -> AgentClassifier:
     return AgentClassifier(
         chat,
         retriever=retriever or Fixed(docs=DOCS),
         hts=hts(),
-        read_ruling=lambda ref: [Document(page_content=f"text {ref}", metadata={"ref": ref})],
+        read_ruling=read_ruling,
         price=PRICE,
         query_price_per_mtok=QUERY_PRICE,
     )
@@ -162,3 +172,73 @@ def test_parallel_get_ruling_with_its_search_is_refused_in_order() -> None:
     c = classifier(chat).answer("A storage water heater").classification
     assert c.steps == ("model", "search", "get_ruling_refused:N111111", "model")
     assert c.cited_rulings == ("N111111",)  # the search did return it
+
+
+def test_max_tokens_on_the_last_allowed_call_is_step_limit() -> None:
+    replies = [call("search", f"c{i}", query=f"q{i}") for i in range(MAX_MODEL_CALLS)]
+    cut = replies[-1].model_copy(update={"response_metadata": {"stop_reason": "max_tokens"}})
+    chat = ScriptedChat(replies=[*replies[:-1], cut])
+    c = classifier(chat)("A heater")
+    assert c.abstain_reason == "step_limit"
+    assert c.cost_usd == pytest.approx(calls_cost(MAX_MODEL_CALLS), abs=1e-6)
+
+
+def test_refusal_in_a_later_turn_abstains_with_cost() -> None:
+    chat = ScriptedChat(replies=[call("search", "c1", query="q"), final("", "refusal")])
+    c = classifier(chat)("A heater")
+    assert c.abstain_reason == "refused" and c.steps == ("model", "search", "model")
+    assert c.cost_usd == pytest.approx(calls_cost(2), abs=1e-6)
+
+
+def test_ruling_reader_error_raises() -> None:
+    def broken(ref: str) -> list[Document]:
+        raise RetrievalError("database unavailable")
+
+    chat = ScriptedChat(
+        replies=[
+            call("search", "c1", query="q"),
+            call("get_ruling", "c2", number="N111111"),
+            final(answer(None)),
+        ]
+    )
+    with pytest.raises(RetrievalError):
+        classifier(chat, read_ruling=broken)("A heater")
+
+
+def test_parallel_calls_past_the_tool_budget_still_answer() -> None:
+    n = MAX_TOOL_CALLS + 2
+    many = AIMessage(
+        "",
+        tool_calls=[
+            {"name": "hts_lookup", "args": {"code": "8516.50"}, "id": f"c{i}"} for i in range(n)
+        ],
+        usage_metadata=USAGE,
+        response_metadata={"stop_reason": "tool_use"},
+    )
+    chat = ScriptedChat(replies=[many, final(answer("8516.50.0060"))])
+    c = classifier(chat)("A heater")
+    assert c.code == HTSCode(digits=CODE)
+    assert c.steps[0] == "model" and c.steps[-1] == "model"
+    assert c.steps.count("hts_lookup:851650") == MAX_TOOL_CALLS
+    assert c.steps.count("over_budget:hts_lookup") == 2
+
+
+def test_agent_records_summed_tokens() -> None:
+    chat = ScriptedChat(
+        replies=[
+            call("search", "c1", query="q"),
+            call("hts_lookup", "c2", code="8516.50"),
+            final(answer("8516.50.0060")),
+        ]
+    )
+    c = classifier(chat)("A heater")
+    assert (c.input_tokens, c.output_tokens) == (3000, 300)
+
+
+def test_agent_openai_format_refusal_abstains() -> None:
+    refusal = AIMessage(
+        "", usage_metadata=USAGE, response_metadata={"finish_reason": "stop", "refusal": "no"}
+    )
+    c = classifier(ScriptedChat(replies=[refusal]))("A heater")
+    assert c.abstain_reason == "refused"
+    assert c.cost_usd == pytest.approx(calls_cost(1))

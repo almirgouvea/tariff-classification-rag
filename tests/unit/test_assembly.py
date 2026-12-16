@@ -8,17 +8,28 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+from langchain_core.callbacks import CallbackManagerForRetrieverRun
+from langchain_core.documents import Document
 from langchain_core.embeddings import Embeddings
 from langchain_core.messages import AIMessage, BaseMessage
+from langchain_core.retrievers import BaseRetriever
 from langchain_core.runnables import RunnableConfig, RunnableLambda
 from pydantic import BaseModel, SecretStr
 
 from tariff_classifier.agent.prompt import agent_prompt_sha256, tools_sha256
-from tariff_classifier.assembly import agent_config, build_rag_classifier
+from tariff_classifier.assembly import (
+    agent_config,
+    build_rag_classifier,
+    make_classifier,
+    rag_config,
+)
 from tariff_classifier.config import ProviderSettings
 from tariff_classifier.embeddings import EMBEDDINGS, EmbeddingSpec
 from tariff_classifier.errors import ConfigurationError
-from tariff_classifier.hts_table import load_hts
+from tariff_classifier.hts_table import HtsTable, load_hts
+from tariff_classifier.rag.answer import RagAnswer
+from tariff_classifier.rag.models import DEFAULT_MODEL, MODELS, ModelSpec
+from tariff_classifier.retrieval.search import DEFAULT_SEARCH
 from tariff_classifier.retrieval.vector import StoredCollection
 
 BUILT = datetime(2026, 12, 15, 10, 0, tzinfo=UTC)
@@ -152,3 +163,83 @@ def test_agent_config_identifies_the_run(data_dir: Path) -> None:
     assert config["embedding_timeout_s"] == "30.0"
     assert config["collection"] == STORED.name and config["model"] == "claude-haiku-5-5"
     assert "LEAK" not in json.dumps(config)
+
+
+class NoChunks(BaseRetriever):
+    def _get_relevant_documents(
+        self, query: str, *, run_manager: CallbackManagerForRetrieverRun
+    ) -> list[Document]:
+        return []
+
+
+TABLE = HtsTable(codes=frozenset({"8516710000"}), sha256="h")
+VOYAGE = EMBEDDINGS["voyage-4-large"]
+STAGE_9_CONFIG = {
+    "model": "claude-haiku-5-5",
+    "effort": "medium",
+    "max_tokens": "4096",
+    "structured_output": "json_schema",
+    "prompt_sha256": "37a4d30f75f3",
+    "hts_sha256": "h",
+    "price_input_per_mtok": "0.1",
+    "price_output_per_mtok": "0.5",
+    "collection": "sections__voyage-4-large",
+    "collection_inputs_sha256": "b" * 64,
+    "collection_built_at": "2026-12-15T10:00:00+00:00",
+    "embedding_model": "voyage-4-large",
+    "query_price_per_mtok": "0.12",
+    "k": "8",
+    "sources": "all",
+    "timeout_s": "30.0",
+    "max_retries": "2",
+    "embedding_timeout_s": "30.0",
+}
+
+
+def test_default_model_config_is_unchanged() -> None:
+    default = rag_config(STORED, VOYAGE, TABLE, "all", DEFAULT_SEARCH)
+    assert default == STAGE_9_CONFIG
+    chosen = rag_config(STORED, VOYAGE, TABLE, "all", DEFAULT_SEARCH, MODELS[DEFAULT_MODEL])
+    assert chosen == STAGE_9_CONFIG
+
+
+def test_nvidia_model_config() -> None:
+    config = rag_config(STORED, VOYAGE, TABLE, "all", DEFAULT_SEARCH, MODELS["qwen/qwen4-35b-a3b"])
+    assert config["model"] == "qwen/qwen4-35b-a3b" and config["provider"] == "nvidia"
+    assert config["price_note"] == "NVIDIA trial, free"
+    assert config["price_input_per_mtok"] == "0.0" and config["price_output_per_mtok"] == "0.0"
+    assert config["max_tokens"] == "16384" and config["timeout_s"] == "300.0"
+    assert config["max_retries"] == "0" and config["effort"] == "provider default"
+    assert config["structured_output"] == "response_format json_schema strict"
+    assert config["prompt_sha256"] == "37a4d30f75f3"
+    assert set(config) == set(STAGE_9_CONFIG) | {"provider", "price_note"}
+
+
+def test_make_classifier_uses_build_other_for_nvidia() -> None:
+    built: list[str] = []
+
+    def never(key: SecretStr, schema: type[BaseModel]) -> Any:
+        raise AssertionError("the Claude builder must not run for a NVIDIA model")
+
+    def other(spec: ModelSpec, provider: ProviderSettings, schema: type[RagAnswer]) -> Any:
+        built.append(spec.model_id)
+        return fake_model(SecretStr("x"), schema)
+
+    nvidia_only = ProviderSettings(_env_file=None, nvidia_api_key=SecretStr("nvapi-LEAK"))
+    assembled = make_classifier(
+        nvidia_only,
+        NoChunks(),
+        STORED,
+        VOYAGE,
+        TABLE,
+        sources="all",
+        search=DEFAULT_SEARCH,
+        session_id="s",
+        tags=["t"],
+        build_model=never,
+        model=MODELS["nvidia/nemotron-3.5-lightning-30b-a3b"],
+        build_other=other,
+    )
+    assert built == ["nvidia/nemotron-3.5-lightning-30b-a3b"]
+    assert assembled.config["provider"] == "nvidia"
+    assert "LEAK" not in json.dumps(assembled.config)

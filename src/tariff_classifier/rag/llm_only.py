@@ -14,7 +14,7 @@ from langchain_core.runnables import Runnable, RunnableConfig
 from pydantic import BaseModel, SecretStr
 
 from tariff_classifier.domain.models import Classification, HTSCode
-from tariff_classifier.rag.answer import LlmAnswer, read_answer
+from tariff_classifier.rag.answer import LlmAnswer, read_answer, usage_tokens
 from tariff_classifier.rag.pricing import Price
 from tariff_classifier.rag.prompt import build_messages
 
@@ -73,6 +73,8 @@ class LlmOnlyClassifier:
     def __call__(self, description: str) -> Classification:
         result = self._model.invoke(build_messages(description), config=self._invoke_config)
         outcome, _, cost = read_answer(result, LlmAnswer, self._valid_codes, self._price)
+        tokens_in, tokens_out = usage_tokens(result)
+        tokens = {"input_tokens": tokens_in, "output_tokens": tokens_out}
         if isinstance(outcome, HTSCode):
-            return Classification(code=outcome, cost_usd=cost)
-        return Classification(code=None, abstain_reason=outcome, cost_usd=cost)
+            return Classification(code=outcome, cost_usd=cost, **tokens)
+        return Classification(code=None, abstain_reason=outcome, cost_usd=cost, **tokens)
