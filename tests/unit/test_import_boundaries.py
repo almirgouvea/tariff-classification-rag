@@ -17,6 +17,7 @@ OFFLINE = ("tariff_classifier.evalset", "tariff_classifier.ingestion", "tariff_c
         "tariff_classifier.retrieval.rerank",
         "tariff_classifier.retrieval.search",
         "tariff_classifier.rag.vector_rag",
+        "tariff_classifier.rag.models",
         "tariff_classifier.embeddings",
         "tariff_classifier.hts_table",
         "tariff_classifier.assembly",
