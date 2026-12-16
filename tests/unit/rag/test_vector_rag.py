@@ -180,3 +180,15 @@ def test_answer_uses_per_call_config() -> None:
     c.answer(DESCRIPTION, config={"metadata": {"who": "request"}})
     c.answer(DESCRIPTION)
     assert [m.get("who") for m in retriever.configs] == ["request", "constructor"]
+
+
+@pytest.mark.parametrize("parsed", [answer("8517.62.0090", "N300001"), None])
+def test_vector_rag_records_tokens(parsed: RagAnswer | None) -> None:
+    c = VectorRagClassifier(
+        Fixed(documents=DOCS),
+        model(parsed),
+        valid_codes=VALID,
+        price=PRICES["claude-haiku-5-5"],
+        query_price_per_mtok=0.12,
+    )(DESCRIPTION)
+    assert (c.input_tokens, c.output_tokens) == (800, 1200)

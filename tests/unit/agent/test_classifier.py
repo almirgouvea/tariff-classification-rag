@@ -221,3 +221,15 @@ def test_parallel_calls_past_the_tool_budget_still_answer() -> None:
     assert c.steps[0] == "model" and c.steps[-1] == "model"
     assert c.steps.count("hts_lookup:851650") == MAX_TOOL_CALLS
     assert c.steps.count("over_budget:hts_lookup") == 2
+
+
+def test_agent_records_summed_tokens() -> None:
+    chat = ScriptedChat(
+        replies=[
+            call("search", "c1", query="q"),
+            call("hts_lookup", "c2", code="8516.50"),
+            final(answer("8516.50.0060")),
+        ]
+    )
+    c = classifier(chat)("A heater")
+    assert (c.input_tokens, c.output_tokens) == (3000, 300)

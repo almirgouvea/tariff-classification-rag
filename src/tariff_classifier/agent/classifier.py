@@ -76,6 +76,12 @@ class CallLedger(BaseCallbackHandler):
         calls = [(c["name"], c["args"]) for c in message.tool_calls] if message is not None else []
         self._state.model_turn(calls)
 
+    def tokens(self) -> tuple[int | None, int | None]:
+        """Input and output tokens summed over the calls that reported usage."""
+        if not self.usage:
+            return None, None
+        return sum(i for i, _ in self.usage), sum(o for _, o in self.usage)
+
     def cost(self, price: Price) -> float | None:
         costs = [cost_usd(price, i, o) for i, o in self.usage]
         known = [c for c in costs if c is not None]
@@ -152,13 +158,17 @@ class AgentClassifier:
         cost = llm_cost + query_cost if llm_cost is not None else None
         steps = tuple(state.steps)
         documents = tuple(state.documents)
+        tokens_in, tokens_out = ledger.tokens()
+        tokens = {"input_tokens": tokens_in, "output_tokens": tokens_out}
         if not isinstance(outcome, HTSCode):
             abstained = Classification(
-                code=None, abstain_reason=outcome, cost_usd=cost, steps=steps
+                code=None, abstain_reason=outcome, cost_usd=cost, steps=steps, **tokens
             )
             return AgentResult(abstained, documents)
         cited = valid_citations(parsed.cited_rulings if parsed else [], state.seen_rulings)
-        answered = Classification(code=outcome, cited_rulings=cited, cost_usd=cost, steps=steps)
+        answered = Classification(
+            code=outcome, cited_rulings=cited, cost_usd=cost, steps=steps, **tokens
+        )
         return AgentResult(answered, documents)
 
 

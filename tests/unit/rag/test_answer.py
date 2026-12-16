@@ -7,6 +7,7 @@ from tariff_classifier.rag.answer import (
     RagAnswer,
     read_answer,
     resolve_code,
+    usage_tokens,
     valid_citations,
 )
 from tariff_classifier.rag.pricing import PRICES
@@ -106,3 +107,9 @@ def test_read_answer_matches_the_llm_only_rules() -> None:
     assert read_answer(_result(invented), LlmAnswer, valid, price)[0] == "invalid_code"
     rag = RagAnswer(code="8517.62.0090", rationale="r", cited_rulings=["N1"])
     assert read_answer(_result(rag), LlmAnswer, valid, price)[0] == "unparsable"  # wrong type
+
+
+def test_usage_tokens_reads_usage_metadata() -> None:
+    assert usage_tokens(_result(None)) == (800, 1200)
+    assert usage_tokens({"raw": None, "parsed": None}) == (None, None)
+    assert usage_tokens({"raw": AIMessage(content="")}) == (None, None)

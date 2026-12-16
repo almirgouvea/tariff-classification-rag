@@ -90,6 +90,8 @@ def _predict(case: EvalCase, classify: Classify, clock: Callable[[], float]) -> 
         latency_s=clock() - start,
         abstain_reason=result.abstain_reason,
         steps=result.steps,
+        input_tokens=result.input_tokens,
+        output_tokens=result.output_tokens,
     )
 
 

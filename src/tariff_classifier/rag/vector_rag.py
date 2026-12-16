@@ -19,7 +19,7 @@ from langchain_core.retrievers import BaseRetriever
 from langchain_core.runnables import RunnableConfig
 
 from tariff_classifier.domain.models import Classification, HTSCode
-from tariff_classifier.rag.answer import RagAnswer, read_answer, valid_citations
+from tariff_classifier.rag.answer import RagAnswer, read_answer, usage_tokens, valid_citations
 from tariff_classifier.rag.llm_only import StructuredModel
 from tariff_classifier.rag.pricing import Price
 from tariff_classifier.rag.prompt import build_rag_messages
@@ -70,11 +70,14 @@ class VectorRagClassifier:
         query_cost += rerank_tokens * self._rerank_price_per_mtok / 1_000_000
         cost = llm_cost + query_cost if llm_cost is not None else None
         evidence = tuple(documents)
+        tokens_in, tokens_out = usage_tokens(result)
+        tokens = {"input_tokens": tokens_in, "output_tokens": tokens_out}
         if not isinstance(outcome, HTSCode):
-            abstained = Classification(code=None, abstain_reason=outcome, cost_usd=cost)
+            abstained = Classification(code=None, abstain_reason=outcome, cost_usd=cost, **tokens)
             return RagResult(abstained, evidence)
         retrieved = [
             d.metadata.get("ref", "") for d in documents if d.metadata.get("source") == "ruling"
         ]
         cited = valid_citations(parsed.cited_rulings if parsed else [], retrieved)
-        return RagResult(Classification(code=outcome, cited_rulings=cited, cost_usd=cost), evidence)
+        answered = Classification(code=outcome, cited_rulings=cited, cost_usd=cost, **tokens)
+        return RagResult(answered, evidence)

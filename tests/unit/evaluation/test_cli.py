@@ -917,3 +917,23 @@ def test_report_prints_process_lines() -> None:
     text = _table(with_steps)
     assert any(line.startswith("process: searched") for line in text.splitlines())
     assert "tool use: search 1, hts_lookup 1" in text
+
+
+def test_report_prints_tokens_only_when_present() -> None:
+    from tariff_classifier.evaluation.cli import _table
+    from tariff_classifier.evaluation.scoring import score
+
+    from .cases import case, pred
+
+    cases = [case("N1", "8516.50.0060"), case("N2", "8516.50.0060")]
+    plain = score(cases, {k: pred(k, "8516.50.0060") for k in ("N1", "N2")})
+    assert "tokens per question" not in _table(plain)
+    counted = {
+        "N1": pred("N1", "8516.50.0060").model_copy(
+            update={"input_tokens": 100, "output_tokens": 10}
+        ),
+        "N2": pred("N2", "8516.50.0060").model_copy(
+            update={"input_tokens": 300, "output_tokens": 30}
+        ),
+    }
+    assert "tokens per question: input mean 200, output mean 20" in _table(score(cases, counted))

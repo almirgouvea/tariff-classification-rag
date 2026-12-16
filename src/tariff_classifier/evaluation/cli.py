@@ -105,6 +105,11 @@ def _table(metrics: Metrics) -> str:
         f"cost total {_num(metrics.cost_total_usd, '$', 4)}, "
         f"mean {_num(metrics.cost_mean_usd, '$', 4)} per question"
     )
+    if metrics.input_tokens_mean is not None and metrics.output_tokens_mean is not None:
+        lines.append(
+            f"tokens per question: input mean {metrics.input_tokens_mean:.0f}, "
+            f"output mean {metrics.output_tokens_mean:.0f}"
+        )
     lines.append(
         f"latency median {_num(metrics.latency_median_s, '', 3)} s, "
         f"p95 {_num(metrics.latency_p95_s, '', 3)} s, mean {_num(metrics.latency_mean_s, '', 3)} s"

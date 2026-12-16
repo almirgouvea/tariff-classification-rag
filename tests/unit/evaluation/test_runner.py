@@ -167,3 +167,13 @@ def test_runner_records_steps(tmp_path: Path) -> None:
     path = tmp_path / "p.jsonl"
     execute([case("N1", "8504.40.9580")], classify, path)
     assert read_predictions(path)["N1"].steps == ("model", "search", "model")
+
+
+def test_runner_records_tokens(tmp_path: Path) -> None:
+    def classify(text: str) -> Classification:
+        return Classification(code=None, input_tokens=120, output_tokens=40)
+
+    path = tmp_path / "p.jsonl"
+    execute([case("N1", "8504.40.9580")], classify, path)
+    p = read_predictions(path)["N1"]
+    assert (p.input_tokens, p.output_tokens) == (120, 40)

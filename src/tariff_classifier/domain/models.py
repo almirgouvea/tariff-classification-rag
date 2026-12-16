@@ -83,6 +83,9 @@ class Classification(BaseModel):
     # What a tool-using classifier did, in order (stage 9): "model", "search",
     # "hts_lookup:<digits>", "get_ruling:<N>", "get_ruling_refused:<N>", "over_budget:<tool>".
     steps: tuple[str, ...] = ()
+    # Tokens the provider reported for this question, summed over its calls (stage 10).
+    input_tokens: int | None = Field(default=None, ge=0)
+    output_tokens: int | None = Field(default=None, ge=0)
 
     @model_validator(mode="after")
     def _reason_only_without_code(self) -> "Classification":

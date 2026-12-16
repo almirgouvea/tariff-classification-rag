@@ -73,6 +73,15 @@ def read_answer[A: BaseModel](
     return resolve_code(code, valid_codes), parsed, cost
 
 
+def usage_tokens(result: Mapping[str, Any]) -> tuple[int | None, int | None]:
+    """The input and output tokens the provider reported for one call, if it did."""
+    raw = result.get("raw")
+    usage = raw.usage_metadata if isinstance(raw, AIMessage) else None
+    if not usage:
+        return None, None
+    return usage["input_tokens"], usage["output_tokens"]
+
+
 def normalize_ruling(number: str) -> str:
     """A ruling number as the index stores it: "ny n345316 " -> "N345316"."""
     return number.strip().upper().removeprefix("NY ").strip()

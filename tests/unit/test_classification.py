@@ -40,3 +40,10 @@ def test_classification_carries_steps_and_step_limit() -> None:
     result = Classification(code=None, abstain_reason="step_limit", steps=("model", "search"))
     assert result.abstain_reason == "step_limit"
     assert result.steps == ("model", "search")
+
+
+def test_classification_carries_tokens() -> None:
+    c = Classification(code=None, input_tokens=10, output_tokens=5)
+    assert (c.input_tokens, c.output_tokens) == (10, 5)
+    with pytest.raises(ValidationError):
+        Classification(code=None, input_tokens=-1)

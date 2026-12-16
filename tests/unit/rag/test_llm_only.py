@@ -181,3 +181,9 @@ def test_build_structured_model_sets_timeout_and_retries() -> None:
     assert isinstance(chat, ChatAnthropic)
     assert chat.default_request_timeout == 30.0
     assert chat.max_retries == 2
+
+
+@pytest.mark.parametrize("parsed", [_answer("8517.62.0090"), None])
+def test_llm_only_records_tokens(parsed: LlmAnswer | None) -> None:
+    c = _classifier(_fake(parsed))("A router")
+    assert (c.input_tokens, c.output_tokens) == (800, 1200)
