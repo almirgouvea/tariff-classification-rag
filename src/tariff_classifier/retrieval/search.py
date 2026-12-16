@@ -9,7 +9,6 @@ their configuration hash.
 from collections.abc import Callable
 from typing import Final, Literal
 
-import psycopg
 from langchain_core.documents import BaseDocumentCompressor
 from langchain_core.embeddings import Embeddings
 from langchain_core.retrievers import BaseRetriever
@@ -25,7 +24,7 @@ from tariff_classifier.retrieval.rerank import (
     RerankKind,
     RerankRetriever,
 )
-from tariff_classifier.retrieval.vector import PgVectorRetriever, Sources
+from tariff_classifier.retrieval.vector import Connect, PgVectorRetriever, Sources
 
 SearchKind = Literal["vector", "fts", "hybrid"]
 
@@ -88,7 +87,7 @@ def search_config(spec: SearchSpec) -> dict[str, str]:
 def compose_retriever(
     spec: SearchSpec,
     *,
-    connect: Callable[[], psycopg.Connection],
+    connect: Connect,
     collection: str,
     embedding_model: str,
     embeddings: Embeddings,

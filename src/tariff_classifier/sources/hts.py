@@ -6,7 +6,6 @@ year (published as a fixed-URL JSON file) lets each ruling be checked against th
 in force when it was issued, not only against today's.
 """
 
-import json
 import re
 from collections.abc import Callable, Mapping, Sequence
 from datetime import date, datetime
@@ -16,6 +15,7 @@ from typing import Any
 import httpx
 from pydantic import BaseModel, ConfigDict
 
+from tariff_classifier.hts_table import load_hts_codes as load_hts_codes
 from tariff_classifier.sources._files import json_bytes, write_atomic
 from tariff_classifier.sources.http import FetchError, PoliteClient
 
@@ -131,17 +131,6 @@ def fetch_basic_edition(
         raw_sha256=sha,
         n_rows=len(rows),
     )
-
-
-def load_hts_codes(path: Path, *, chapter: str = "85") -> frozenset[str]:
-    """8- and 10-digit codes of `chapter` in a raw HTS file (export or basic edition)."""
-    rows = json.loads(path.read_bytes())
-    codes = set()
-    for row in rows:
-        digits = _digits(row.get("htsno") if isinstance(row, dict) else None)
-        if digits.isdigit() and len(digits) in _ROW_LENGTHS and digits.startswith(chapter):
-            codes.add(digits)
-    return frozenset(codes)
 
 
 def codes_valid_by_year(

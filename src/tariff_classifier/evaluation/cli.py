@@ -3,11 +3,13 @@ the search alone on dev (retrieval, retrieval-rank, retrieval-compare)."""
 
 import argparse
 import json
+import os
 import sys
 from collections.abc import Callable, Mapping, Sequence
 from datetime import UTC, datetime
 from pathlib import Path
 
+from langchain_core.retrievers import BaseRetriever
 from pydantic import BaseModel
 
 from tariff_classifier.evalset.pool import read_manifest
@@ -26,6 +28,7 @@ from tariff_classifier.evaluation.retrieval import (
     EVAL_K,
     HIT_KS,
     SELECTION_K,
+    CaseRank,
     RetrievalResult,
     compare_ranks,
     rank_case,
@@ -54,7 +57,7 @@ from tariff_classifier.evaluation.scoring import (
 )
 from tariff_classifier.retrieval.hybrid import FUSION_DEPTH, RRF_K
 from tariff_classifier.retrieval.rerank import RERANK_CANDIDATES, RERANK_MODELS
-from tariff_classifier.retrieval.search import VARIANTS, SearchSpec
+from tariff_classifier.retrieval.search import DEFAULT_SEARCH, VARIANTS, SearchSpec
 
 REMINDER = "rule 9: the test set only reports a configuration already chosen"
 
@@ -141,14 +144,20 @@ def _run(
     classifiers: Mapping[str, Factory],
     git: Callable[[], tuple[str, bool]],
     now: Callable[[], datetime],
+    environ: Mapping[str, str],
 ) -> int:
     runs = evals_dir / "runs"
     if args.classifier not in classifiers:
         raise _Refused(f"unknown classifier {args.classifier}; known: {', '.join(classifiers)}")
-    if args.classifier == "rag-vector" and args.collection is None:
-        raise _Refused("rag-vector needs --collection")
-    if args.classifier != "rag-vector" and args.collection is not None:
-        raise _Refused("--collection only applies to rag-vector")
+    searching = args.classifier in {"rag-vector", "rag-api"}
+    if searching and args.collection is None:
+        raise _Refused(f"{args.classifier} needs --collection")
+    if not searching and args.collection is not None:
+        raise _Refused("--collection only applies to rag-vector and rag-api")
+    if args.classifier == "rag-api" and (args.search or args.rerank or args.sources != "all"):
+        raise _Refused(
+            "rag-api serves the chosen configuration: no --search, --rerank or --sources"
+        )
     if args.classifier != "rag-vector" and (args.search or args.rerank):
         raise _Refused("--search and --rerank only apply to rag-vector")
     previous: RunInfo | None = None
@@ -163,6 +172,8 @@ def _run(
     if not set_path.is_file():
         print(f"{set_path} is missing: build the evaluation sets first", file=sys.stderr)
         return 2
+    if set_name == "test" and environ.get("GITHUB_ACTIONS") == "true":
+        raise _Refused("the test set never runs in CI (rule 9)")
     commit, dirty = git()
     if set_name == "test":
         print(REMINDER)
@@ -328,6 +339,58 @@ def _retrieval_table(result: RetrievalResult) -> str:
     return "\n".join(lines)
 
 
+def _rank_dev(retriever: BaseRetriever, dev: Path) -> list[CaseRank]:
+    """Search every in-scope dev case and rank the first right chunk."""
+    ranks = []
+    for case in (c for c in load_cases(dev) if c.expected_code is not None):
+        try:
+            documents = retriever.invoke(case.description)
+        except Exception as error:  # provider and database messages can hold secrets (rule 7)
+            raise _Refused(f"search failed on {case.id} ({type(error).__name__})") from None
+        ranks.append(rank_case(case, documents))
+    return ranks
+
+
+def _retrieval_gate(
+    args: argparse.Namespace,
+    evals_dir: Path,
+    open_search: OpenRetriever,
+    environ: Mapping[str, str],
+) -> int:
+    """Pass when hit@8 on dev stays within `tolerance` cases of the published result."""
+    path = evals_dir / "retrieval" / f"{args.collection}__{args.sources}.json"
+    if not path.is_file():
+        print(
+            f"no baseline for {args.collection} ({args.sources}): run evaluation retrieval first",
+            file=sys.stderr,
+        )
+        return 2
+    baseline = RetrievalResult.model_validate_json(path.read_bytes())
+    retriever, stored, _ = open_search(args.collection, args.sources, baseline.k, DEFAULT_SEARCH)
+    if (stored.inputs_sha256, stored.built_at) != (baseline.inputs_sha256, baseline.built_at):
+        print(
+            "the index was rebuilt since the baseline: re-measure with evaluation retrieval first",
+            file=sys.stderr,
+        )
+        return 2
+    metrics = score_retrieval(_rank_dev(retriever, evals_dir / "dev.jsonl"))
+    hits, n = metrics.hit_6["8"].k, metrics.hit_6["8"].n
+    base = baseline.metrics.hit_6["8"]
+    passed = hits >= base.k - args.tolerance
+    verdict = (
+        f"gate: {'pass' if passed else 'fail'} ({hits}/{n}, baseline {base.k}/{base.n}, "
+        f"tolerance {args.tolerance})"
+    )
+    lines = [f"hit@8 {hits}/{n}, MRR {metrics.mrr_6:.3f} (baseline {baseline.metrics.mrr_6:.3f})"]
+    print("\n".join([*lines, verdict]))
+    summary = environ.get("GITHUB_STEP_SUMMARY")
+    if summary:
+        with Path(summary).open("a", encoding="utf-8") as handle:
+            handle.write(f"### Retrieval gate: {args.collection}\n\n")
+            handle.write("".join(f"- {line}\n" for line in [*lines, verdict]))
+    return 0 if passed else 1
+
+
 def _retrieval(
     args: argparse.Namespace,
     evals_dir: Path,
@@ -338,17 +401,10 @@ def _retrieval(
     if not dev.is_file():
         print(f"{dev} is missing: build the evaluation sets first", file=sys.stderr)
         return 2
-    cases = [c for c in load_cases(dev) if c.expected_code is not None]
     spec = _search_spec(args)
     variants = args.search is not None or args.rerank is not None
     retriever, stored, _ = open_search(args.collection, args.sources, args.k, spec)
-    ranks = []
-    for case in cases:
-        try:
-            documents = retriever.invoke(case.description)
-        except Exception as error:  # provider and database messages can hold secrets (rule 7)
-            raise _Refused(f"search failed on {case.id} ({type(error).__name__})") from None
-        ranks.append(rank_case(case, documents))
+    ranks = _rank_dev(retriever, dev)
     result = RetrievalResult(
         collection=args.collection,
         sources=args.sources,
@@ -476,6 +532,7 @@ def main(
     git: Callable[[], tuple[str, bool]] = lambda: git_state(Path(".")),
     now: Callable[[], datetime] = lambda: datetime.now(UTC),
     open_retriever: OpenRetriever = open_retriever,
+    environ: Mapping[str, str] = os.environ,
 ) -> int:
     parser = argparse.ArgumentParser(prog="python -m tariff_classifier.evaluation")
     commands = parser.add_subparsers(dest="command", required=True)
@@ -483,7 +540,7 @@ def main(
     run.add_argument("--classifier", required=True)
     run.add_argument("--set", choices=["dev", "test"], default=None, help="default: dev")
     run.add_argument("--resume", metavar="RUN_ID")
-    run.add_argument("--collection", help="rag-vector only: the collection to search")
+    run.add_argument("--collection", help="rag-vector and rag-api: the collection to search")
     run.add_argument("--sources", choices=["all", "rulings"], default="all", help="rag-vector only")
     _add_search_flags(run)
     report = commands.add_parser("report", help="recompute and show the metrics of a run")
@@ -496,6 +553,12 @@ def main(
     search.add_argument("--sources", choices=["all", "rulings"], default="all")
     search.add_argument("--k", type=int, default=EVAL_K)
     _add_search_flags(search)
+    gate = commands.add_parser(
+        "retrieval-gate", help="check hit@8 on dev against the published result (writes nothing)"
+    )
+    gate.add_argument("--collection", required=True)
+    gate.add_argument("--sources", choices=["all", "rulings"], default="all")
+    gate.add_argument("--tolerance", type=int, default=1, help="cases hit@8 may drop (default 1)")
     ranking = commands.add_parser(
         "retrieval-rank", help="rank the measured searches and name finalists"
     )
@@ -512,11 +575,13 @@ def main(
     args = parser.parse_args(argv)
     try:
         if args.command == "run":
-            return _run(args, data_dir, evals_dir, classifiers, git, now)
+            return _run(args, data_dir, evals_dir, classifiers, git, now, environ)
         if args.command == "report":
             return _report(args, data_dir, evals_dir)
         if args.command == "retrieval":
             return _retrieval(args, evals_dir, open_retriever, git)
+        if args.command == "retrieval-gate":
+            return _retrieval_gate(args, evals_dir, open_retriever, environ)
         if args.command == "retrieval-rank":
             if args.variants:
                 if args.collection is None:

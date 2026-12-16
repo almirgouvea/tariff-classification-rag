@@ -8,9 +8,11 @@ including a dropped connection, rolls back to the previous version.
 from collections.abc import Sequence
 from datetime import datetime
 from importlib.resources import files
+from typing import Final
 
 import psycopg
-from pydantic import BaseModel, ConfigDict
+from psycopg import sql
+from pydantic import BaseModel, ConfigDict, SecretStr
 
 from tariff_classifier.db import vector_literal as vector_literal
 from tariff_classifier.ingestion.corpus import DocumentDraft
@@ -147,3 +149,62 @@ def collection_counts(conn: psycopg.Connection, name: str) -> dict[str, int]:
     ):
         counts[str(section)] = int(count)
     return counts
+
+
+READER_ROLE: Final = "classifier_reader"
+
+
+def create_reader_role(
+    conn: psycopg.Connection, password: SecretStr, role: str = READER_ROLE
+) -> int:
+    """Create or update the service's read-only role; return the `rag` tables it can read.
+
+    The role can log in, read every table in `rag` (and tables created there later by this
+    connection's role), and reach the schema holding pgvector (`extensions` on Supabase,
+    `public` in the compose database). Every transaction defaults to read-only and statements
+    stop after 5 s. Running it again only resets the password and the grants. Only a SCRAM
+    verifier of the password is sent, and nothing is printed.
+    """
+    name = sql.Identifier(role)
+    exists = conn.execute("SELECT 1 FROM pg_roles WHERE rolname = %s", (role,)).fetchone()
+    verb = sql.SQL("ALTER") if exists else sql.SQL("CREATE")
+    # A SCRAM verifier, hashed client-side: Postgres logs a failing statement verbatim, and
+    # hosted databases may log role DDL, so the plain password never travels in SQL.
+    verifier = conn.pgconn.encrypt_password(
+        password.get_secret_value().encode(), role.encode(), b"scram-sha-256"
+    )
+    conn.execute(
+        sql.SQL("{} ROLE {} LOGIN PASSWORD {}").format(verb, name, sql.Literal(verifier.decode()))
+    )
+    conn.execute(sql.SQL("GRANT USAGE ON SCHEMA rag TO {}").format(name))
+    conn.execute(sql.SQL("GRANT SELECT ON ALL TABLES IN SCHEMA rag TO {}").format(name))
+    conn.execute(
+        sql.SQL("ALTER DEFAULT PRIVILEGES IN SCHEMA rag GRANT SELECT ON TABLES TO {}").format(name)
+    )
+    found = conn.execute(
+        "SELECT n.nspname FROM pg_extension e JOIN pg_namespace n ON n.oid = e.extnamespace "
+        "WHERE e.extname = 'vector'"
+    ).fetchone()
+    if found is None:
+        raise IngestError("the vector extension is not installed in this database")
+    vector_schema = sql.Identifier(str(found[0]))
+    conn.execute(sql.SQL("GRANT USAGE ON SCHEMA {} TO {}").format(vector_schema, name))
+    conn.execute(
+        sql.SQL('ALTER ROLE {} SET search_path = "$user", public, {}').format(name, vector_schema)
+    )
+    for setting, value in (
+        ("default_transaction_read_only", "on"),
+        ("statement_timeout", "5s"),
+        ("idle_in_transaction_session_timeout", "10s"),
+    ):
+        conn.execute(
+            sql.SQL("ALTER ROLE {} SET {} = {}").format(
+                name, sql.Identifier(setting), sql.Literal(value)
+            )
+        )
+    row = conn.execute(
+        "SELECT count(*) FROM information_schema.role_table_grants "
+        "WHERE grantee = %s AND table_schema = 'rag' AND privilege_type = 'SELECT'",
+        (role,),
+    ).fetchone()
+    return int(row[0]) if row else 0

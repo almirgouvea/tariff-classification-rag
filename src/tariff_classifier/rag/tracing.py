@@ -14,7 +14,7 @@ from langchain_core.runnables import RunnableConfig
 from langfuse import Langfuse
 from langfuse.langchain import CallbackHandler
 
-from tariff_classifier.config import Settings
+from tariff_classifier.config import ProviderSettings
 
 
 @dataclass(frozen=True)
@@ -22,8 +22,16 @@ class Tracing:
     config: RunnableConfig
     close: Callable[[], None]
 
+    def for_session(self, session_id: str) -> RunnableConfig:
+        """The same handler and tags, grouped under another session (one per API request)."""
+        metadata = dict(self.config.get("metadata") or {})
+        metadata["langfuse_session_id"] = session_id
+        return {"callbacks": self.config.get("callbacks"), "metadata": metadata}
 
-def langfuse_tracing(settings: Settings, *, session_id: str, tags: Sequence[str]) -> Tracing | None:
+
+def langfuse_tracing(
+    settings: ProviderSettings, *, session_id: str, tags: Sequence[str]
+) -> Tracing | None:
     public_key, secret_key = settings.langfuse_public_key, settings.langfuse_secret_key
     if not public_key or secret_key is None:
         return None

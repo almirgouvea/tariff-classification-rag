@@ -43,6 +43,19 @@ MANIFEST_COLUMNS: tuple[str, ...] = (
 
 EXCLUSION_REASONS = ("collection", "date", "no_tariff", "chapter")
 
+# What CROSS says about a ruling that the index selection depends on: a reproduction compares
+# these against the committed manifest (the raw hash covers the whole cache file, fetch time
+# included, so it always differs).
+METADATA_COLUMNS: tuple[str, ...] = (
+    "ruling_date",
+    "tariffs",
+    "operationally_revoked",
+    "revoked_by",
+    "modified_by",
+    "revokes",
+    "modifies",
+)
+
 
 def _bool(value: bool) -> str:
     return "true" if value else "false"
@@ -71,6 +84,19 @@ def _codes_in(codes: Sequence[HTSCode], valid: frozenset[str] | None, chapter: s
     return "none" if found == 0 else "some"
 
 
+def metadata_fields(record: RulingRecord) -> dict[str, str]:
+    """The METADATA_COLUMNS of a ruling, written as the manifest writes them."""
+    return {
+        "ruling_date": record.ruling_date.isoformat() if record.ruling_date else "",
+        "tariffs": _join(str(code) for code in record.tariffs),
+        "operationally_revoked": _bool(record.operationally_revoked),
+        "revoked_by": _join(record.revoked_by),
+        "modified_by": _join(record.modified_by),
+        "revokes": _join(record.revokes),
+        "modifies": _join(record.modifies),
+    }
+
+
 def _row(
     record: RulingRecord,
     config: CollectConfig,
@@ -82,18 +108,12 @@ def _row(
     return {
         "ruling_number": record.ruling_number,
         "collection": record.collection,
-        "ruling_date": record.ruling_date.isoformat() if record.ruling_date else "",
-        "tariffs": _join(str(code) for code in record.tariffs),
+        **metadata_fields(record),
         "tariff_source": record.tariff_source,
         "n_tariffs": str(len(record.tariffs)),
         "n_invalid_tariffs": str(record.n_invalid_tariffs),
         "kept": _bool(reason is None),
         "exclusion_reason": reason or "",
-        "operationally_revoked": _bool(record.operationally_revoked),
-        "revoked_by": _join(record.revoked_by),
-        "modified_by": _join(record.modified_by),
-        "revokes": _join(record.revokes),
-        "modifies": _join(record.modifies),
         "related": _join(record.related),
         "cites": _join(record.cites),
         "found_via": record.found_via,

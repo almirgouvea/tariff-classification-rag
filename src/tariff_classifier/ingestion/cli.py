@@ -20,10 +20,11 @@ from pathlib import Path
 
 import psycopg
 from langchain_core.embeddings import Embeddings
-from pydantic import ValidationError
+from pydantic import SecretStr, ValidationError
 
 from tariff_classifier.config import Settings
 from tariff_classifier.db import DatabaseUnhealthyError, ExtensionMissingError, check_health
+from tariff_classifier.errors import ConfigurationError
 from tariff_classifier.evalset.pool import read_manifest
 from tariff_classifier.evaluation.runner import file_sha256
 from tariff_classifier.ingestion.corpus import Corpus, DocumentDraft, build_corpus, read_exclusions
@@ -42,13 +43,17 @@ from tariff_classifier.ingestion.manifest import (
     inputs_sha256,
     write_manifest,
 )
+from tariff_classifier.ingestion.refetch import refetch_index_rulings
 from tariff_classifier.ingestion.store import (
+    READER_ROLE,
     CollectionInfo,
     apply_schema,
+    create_reader_role,
     rebuild_collection,
     searchable_counts,
 )
 from tariff_classifier.sources.cross import RulingStore
+from tariff_classifier.sources.http import FetchError, PoliteClient
 
 CHUNKINGS = ("sections", "windows")
 SAMPLE_SIZE = 20
@@ -93,6 +98,16 @@ def migrate_database(url: str) -> dict[str, tuple[int, int]]:
         return searchable_counts(conn)
 
 
+def create_reader_on_database(url: str, password: SecretStr) -> int:
+    try:
+        conn = psycopg.connect(url, autocommit=True, connect_timeout=10)
+    except psycopg.Error:
+        # libpq's message can echo part of the URL (rule 7).
+        raise IngestError(UNREACHABLE) from None
+    with conn:
+        return create_reader_role(conn, password)
+
+
 def _ask(prompt: str) -> bool:
     return input(prompt).strip().lower() in {"y", "yes"}
 
@@ -111,6 +126,14 @@ def _parser() -> argparse.ArgumentParser:
     build.add_argument("--yes", action="store_true", help="do not ask before a paid build")
     schema = commands.add_parser("apply-schema", help="apply schema.sql to DATABASE_URL")
     schema.add_argument("--yes", action="store_true", help="do not ask before writing")
+    reader = commands.add_parser(
+        "create-reader", help="create or update the read-only role the service connects with"
+    )
+    reader.add_argument("--yes", action="store_true", help="do not ask before writing")
+    refetch = commands.add_parser(
+        "fetch-rulings", help="fetch the indexed rulings listed in the manifest (CROSS, 1 req/s)"
+    )
+    refetch.add_argument("--into", type=Path, help="ruling cache (default: data/raw/cross)")
     return parser
 
 
@@ -171,6 +194,57 @@ def _apply_schema(
         return 1
     for collection, (searchable, total) in counts.items():
         print(f"{collection}: {searchable}/{total} chunks searchable by text")
+    return 0
+
+
+def _fetch_rulings(
+    args: argparse.Namespace,
+    *,
+    data_dir: Path,
+    evals_dir: Path,
+    client_factory: Callable[[], PoliteClient],
+    now: Callable[[], datetime],
+) -> int:
+    rows = read_manifest(data_dir / "manifest" / "rulings.csv")
+    excluded = read_exclusions(evals_dir / "index_exclusions.csv")
+    store = RulingStore(args.into or data_dir / "raw" / "cross")
+    with client_factory() as client:
+        try:
+            report = refetch_index_rulings(client, store, rows, excluded, now=now)
+        except FetchError as error:
+            print(f"error: {error} (run again to resume)", file=sys.stderr)
+            return 1
+    print(
+        f"fetched {report.fetched}, cached {report.cached}, not found {report.not_found}, "
+        f"metadata differs {len(report.differs)}"
+    )
+    if report.differs:
+        print("differs from the committed manifest: " + ", ".join(report.differs))
+    return 0
+
+
+def _create_reader(
+    args: argparse.Namespace,
+    *,
+    load_settings: Callable[[], Settings],
+    create_reader: Callable[[str, SecretStr], int],
+    confirm: Callable[[str], bool],
+) -> int:
+    settings = load_settings()
+    if settings.reader_db_password is None:
+        print("READER_DB_PASSWORD is not set: add it to .env", file=sys.stderr)
+        return 2
+    prompt = f"Create or update the role {READER_ROLE} in the database in DATABASE_URL? [y/N] "
+    if not args.yes and not confirm(prompt):
+        print("stopped: nothing was written", file=sys.stderr)
+        return 1
+    try:
+        tables = create_reader(settings.database_url, settings.reader_db_password)
+    except psycopg.Error as error:
+        # Server and libpq messages can echo connection details: the class name only.
+        print(f"database error ({type(error).__name__}); the role is unchanged", file=sys.stderr)
+        return 1
+    print(f"role {READER_ROLE} ready: SELECT on {tables} tables in rag")
     return 0
 
 
@@ -298,9 +372,23 @@ def main(
     now: Callable[[], datetime] = _now,
     clock: Callable[[], float] = time.monotonic,
     migrate: Callable[[str], dict[str, tuple[int, int]]] = migrate_database,
+    create_reader: Callable[[str, SecretStr], int] = create_reader_on_database,
+    client_factory: Callable[[], PoliteClient] = PoliteClient,
 ) -> int:
     args = _parser().parse_args(argv)
     try:
+        if args.command == "fetch-rulings":
+            return _fetch_rulings(
+                args,
+                data_dir=data_dir,
+                evals_dir=evals_dir,
+                client_factory=client_factory,
+                now=now,
+            )
+        if args.command == "create-reader":
+            return _create_reader(
+                args, load_settings=load_settings, create_reader=create_reader, confirm=confirm
+            )
         if args.command == "apply-schema":
             return _apply_schema(
                 args, load_settings=load_settings, migrate=migrate, confirm=confirm
@@ -326,7 +414,7 @@ def main(
             file=sys.stderr,
         )
         return 1
-    except IngestError as error:
+    except (IngestError, ConfigurationError) as error:
         print(f"error: {error}", file=sys.stderr)
         return 1
     except psycopg.Error as error:

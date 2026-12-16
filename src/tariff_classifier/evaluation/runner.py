@@ -18,6 +18,7 @@ from pydantic import BaseModel, ValidationError
 from tariff_classifier.domain.models import Classification
 from tariff_classifier.evalset.publish import EvalCase
 from tariff_classifier.evaluation.scoring import Prediction
+from tariff_classifier.hashing import file_sha256 as file_sha256
 
 Classify = Callable[[str], Classification]
 
@@ -43,10 +44,6 @@ class RunInfo(BaseModel):
 def load_cases(path: Path) -> list[EvalCase]:
     lines = path.read_text(encoding="utf-8").splitlines()
     return [EvalCase.model_validate_json(line) for line in lines if line.strip()]
-
-
-def file_sha256(path: Path) -> str:
-    return hashlib.sha256(path.read_bytes()).hexdigest()
 
 
 def config_sha256(config: Mapping[str, str]) -> str:

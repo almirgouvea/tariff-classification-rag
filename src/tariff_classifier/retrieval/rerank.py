@@ -21,8 +21,7 @@ from langchain_nvidia_ai_endpoints._statics import MODEL_TABLE
 from langchain_voyageai import VoyageAIRerank
 from pydantic import ConfigDict
 
-from tariff_classifier.config import Settings
-from tariff_classifier.providers import VOYAGE_BASE_URL
+from tariff_classifier.config import ProviderSettings
 from tariff_classifier.retrieval.errors import RetrievalError
 from tariff_classifier.tokens import estimate_tokens
 
@@ -45,14 +44,14 @@ NVIDIA_RERANK_ENDPOINT: Final = (
 RERANK_PRICES: Final[dict[Reranker, float]] = {"nvidia": 0.0, "voyage": 0.05}
 
 
-def build_reranker(kind: Reranker, settings: Settings) -> BaseDocumentCompressor:
+def build_reranker(kind: Reranker, settings: ProviderSettings) -> BaseDocumentCompressor:
     if kind == "voyage":
         if settings.voyage_api_key is None:
             raise RetrievalError("VOYAGE_API_KEY is not set: add it to .env")
         voyage: BaseDocumentCompressor = VoyageAIRerank(
             model=RERANK_MODELS["voyage"],
             voyage_api_key=settings.voyage_api_key,
-            base_url=VOYAGE_BASE_URL,
+            base_url=settings.voyage_base_url,
             truncation=False,
         )
         return voyage

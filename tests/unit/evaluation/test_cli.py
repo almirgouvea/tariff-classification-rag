@@ -76,6 +76,7 @@ def run(
     classifiers: Mapping[str, Factory] | None = None,
     git: tuple[str, bool] = ("abc123", False),
     now: datetime = NOW,
+    environ: Mapping[str, str] | None = None,
 ) -> int:
     return main(
         list(argv),
@@ -84,6 +85,7 @@ def run(
         classifiers=classifiers or {"perfect": _perfect(), "boom": _boom},
         git=lambda: git,
         now=lambda: now,
+        environ=environ or {},
     )
 
 
@@ -515,7 +517,7 @@ def test_collection_is_refused_for_other_classifiers(
     evals: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
     assert run(evals, "run", "--classifier", "perfect", "--collection", "windows__fake") == 1
-    assert "--collection only applies to rag-vector" in capsys.readouterr().err
+    assert "--collection only applies to rag-vector and rag-api" in capsys.readouterr().err
 
 
 def test_resume_refuses_a_rebuilt_collection(
@@ -749,3 +751,131 @@ def test_unlisted_variant_is_refused(
     assert code == 1
     assert "unknown search variant fts+voyage" in capsys.readouterr().err
     assert not (evals / "retrieval" / "variants").exists()
+
+
+def test_test_set_refused_in_github_actions(
+    evals: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    argv = ("run", "--classifier", "perfect", "--set", "test")
+    assert run(evals, *argv, environ={"GITHUB_ACTIONS": "true"}) == 1
+    assert "the test set never runs in CI (rule 9)" in capsys.readouterr().err
+    assert not (evals / "runs").exists()
+
+
+def test_dev_set_allowed_in_github_actions(evals: Path) -> None:
+    assert run(evals, "run", "--classifier", "perfect", environ={"GITHUB_ACTIONS": "true"}) == 0
+
+
+def test_rag_api_needs_a_collection(evals: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    classifiers = {"rag-api": _perfect()}
+    assert run(evals, "run", "--classifier", "rag-api", classifiers=classifiers) == 1
+    assert "rag-api needs --collection" in capsys.readouterr().err
+
+
+@pytest.mark.parametrize(
+    "flags", [("--search", "hybrid"), ("--rerank", "voyage"), ("--sources", "rulings")]
+)
+def test_rag_api_refuses_search_flags(
+    evals: Path, capsys: pytest.CaptureFixture[str], flags: tuple[str, str]
+) -> None:
+    classifiers = {"rag-api": _perfect()}
+    argv = ("run", "--classifier", "rag-api", "--collection", "c", *flags)
+    assert run(evals, *argv, classifiers=classifiers) == 1
+    err = capsys.readouterr().err
+    assert "rag-api serves the chosen configuration: no --search, --rerank or --sources" in err
+
+
+BOTH_HIT = {"N1": [_hit("8504.40.9580")], "N2": [_hit("8518.30.2000")]}
+
+
+def gate_run(
+    evals: Path,
+    retriever: BaseRetriever,
+    *argv: str,
+    stored: StoredCollection = STORED,
+    environ: Mapping[str, str] | None = None,
+) -> int:
+    def open_fake(collection: str, sources: str, k: int, search: Any = None) -> Any:
+        assert k == 10  # the baseline's k
+        return retriever, stored, EMBEDDINGS["voyage-4-large"]
+
+    return main(
+        ["retrieval-gate", "--collection", "windows__fake", *argv],
+        data_dir=evals.parent / "data",
+        evals_dir=evals,
+        git=lambda: ("abc123", False),
+        now=lambda: NOW,
+        open_retriever=open_fake,
+        environ=environ or {},
+    )
+
+
+@pytest.fixture
+def baseline(evals: Path) -> Path:
+    assert retrieval_run(evals, FixedRetriever(by_id=BOTH_HIT)) == 0  # 2/2 at hit@8
+    return evals / "retrieval" / "windows__fake__all.json"
+
+
+def test_gate_passes_within_tolerance(
+    evals: Path, baseline: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    capsys.readouterr()
+    one = FixedRetriever(by_id={"N1": BOTH_HIT["N1"]})
+    assert gate_run(evals, one) == 0
+    assert "gate: pass (1/2, baseline 2/2, tolerance 1)" in capsys.readouterr().out
+
+
+def test_gate_fails_below_tolerance(
+    evals: Path, baseline: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    capsys.readouterr()
+    none = FixedRetriever(by_id={})
+    assert gate_run(evals, none) == 1
+    assert "gate: fail (0/2, baseline 2/2, tolerance 1)" in capsys.readouterr().out
+    one = FixedRetriever(by_id={"N1": BOTH_HIT["N1"]})
+    assert gate_run(evals, one, "--tolerance", "0") == 1
+
+
+def test_gate_refuses_rebuilt_index(
+    evals: Path, baseline: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    rebuilt = STORED.model_copy(update={"built_at": datetime(2026, 12, 20, tzinfo=UTC)})
+    assert gate_run(evals, FixedRetriever(by_id=BOTH_HIT), stored=rebuilt) == 2
+    assert "the index was rebuilt since the baseline" in capsys.readouterr().err
+
+
+def test_gate_needs_baseline(evals: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    assert gate_run(evals, FixedRetriever(by_id=BOTH_HIT)) == 2
+    assert "no baseline for windows__fake (all): run evaluation retrieval first" in (
+        capsys.readouterr().err
+    )
+
+
+def test_gate_writes_step_summary(evals: Path, baseline: Path, tmp_path: Path) -> None:
+    summary = tmp_path / "summary.md"
+    summary.write_text("earlier\n", encoding="utf-8")
+    environ = {"GITHUB_STEP_SUMMARY": str(summary)}
+    assert gate_run(evals, FixedRetriever(by_id=BOTH_HIT), environ=environ) == 0
+    text = summary.read_text(encoding="utf-8")
+    assert text.startswith("earlier\n") and "gate: pass (2/2, baseline 2/2, tolerance 1)" in text
+
+
+def test_gate_writes_no_files(evals: Path, baseline: Path) -> None:
+    before = sorted(p.relative_to(evals) for p in evals.rglob("*"))
+    assert gate_run(evals, FixedRetriever(by_id=BOTH_HIT)) == 0
+    assert sorted(p.relative_to(evals) for p in evals.rglob("*")) == before
+
+
+class LeakyFailing(BaseRetriever):
+    def _get_relevant_documents(
+        self, query: str, *, run_manager: CallbackManagerForRetrieverRun
+    ) -> list[Document]:
+        raise RuntimeError("connection to postgres:pg-LEAK-7@host failed")
+
+
+def test_gate_search_failure_hides_message(
+    evals: Path, baseline: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    assert gate_run(evals, LeakyFailing()) == 1
+    out = capsys.readouterr()
+    assert "RuntimeError" in out.err and "LEAK" not in out.out + out.err

@@ -98,6 +98,26 @@ def _codes(row: Mapping[str, str]) -> tuple[str, ...]:
     )
 
 
+def _left_out(row: Mapping[str, str], excluded: frozenset[str]) -> str | None:
+    """Why a kept manifest row stays out of the index (a count key), or None if it goes in."""
+    if row["ruling_number"] in excluded:
+        return "excluded"
+    if (_numbers(row.get("revokes", "")) | _numbers(row.get("modifies", ""))) & excluded:
+        return "revokes_or_modifies_excluded"
+    if row.get("revoked_by", "").strip() or row.get("operationally_revoked") == "true":
+        return "revoked"
+    return None
+
+
+def index_candidates(rows: Sequence[Mapping[str, str]], excluded: frozenset[str]) -> list[str]:
+    """The rulings the index would hold if every text were on disk, in manifest order."""
+    return [
+        row["ruling_number"]
+        for row in rows
+        if row.get("kept") == "true" and _left_out(row, excluded) is None
+    ]
+
+
 def _select(
     rows: Sequence[Mapping[str, str]],
     excluded: frozenset[str],
@@ -110,12 +130,9 @@ def _select(
         if row.get("kept") != "true":
             continue
         counts["kept"] += 1
-        if number in excluded:
-            counts["excluded"] += 1
-        elif (_numbers(row.get("revokes", "")) | _numbers(row.get("modifies", ""))) & excluded:
-            counts["revokes_or_modifies_excluded"] += 1
-        elif row.get("revoked_by", "").strip() or row.get("operationally_revoked") == "true":
-            counts["revoked"] += 1
+        reason = _left_out(row, excluded)
+        if reason is not None:
+            counts[reason] += 1
         elif number not in texts:
             counts["missing_text"] += 1
         else:

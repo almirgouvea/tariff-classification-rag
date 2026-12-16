@@ -146,3 +146,38 @@ def test_real_structured_chain_repairs_a_cut_answer_and_reports_the_stop_reason(
     result = _classifier(build_structured_model(SecretStr("sk-ant-test")))("a smartphone")
     assert result.code is None and result.abstain_reason == "unparsable"
     assert result.cost_usd == pytest.approx(COST)
+
+
+def _find_chat(node: object, depth: int = 0) -> object | None:
+    from langchain_anthropic import ChatAnthropic
+
+    if isinstance(node, ChatAnthropic):
+        return node
+    if depth > 8:
+        return None
+    children: list[object] = []
+    for name in ("first", "middle", "last", "steps", "bound", "steps__"):
+        value = getattr(node, name, None)
+        if isinstance(value, dict):
+            children.extend(value.values())
+        elif isinstance(value, list):
+            children.extend(value)
+        elif value is not None:
+            children.append(value)
+    for child in children:
+        found = _find_chat(child, depth + 1)
+        if found is not None:
+            return found
+    return None
+
+
+def test_build_structured_model_sets_timeout_and_retries() -> None:
+    from langchain_anthropic import ChatAnthropic
+    from pydantic import SecretStr
+
+    from tariff_classifier.rag.llm_only import build_structured_model
+
+    chat = _find_chat(build_structured_model(SecretStr("sk-ant-x")))
+    assert isinstance(chat, ChatAnthropic)
+    assert chat.default_request_timeout == 30.0
+    assert chat.max_retries == 2

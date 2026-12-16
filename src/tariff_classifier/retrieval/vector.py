@@ -14,6 +14,7 @@ connection is read-only for the session, since searching never needs to write.
 """
 
 from collections.abc import Callable, Sequence
+from contextlib import AbstractContextManager
 from datetime import datetime
 from typing import Any, Final, Literal
 
@@ -34,6 +35,10 @@ UNREACHABLE: Final = (
 )
 
 # The chunk and document columns every search returns, before its own score column.
+# A connection to search with, used as `with connect() as conn`: a plain read-only connection
+# (closed on exit) or a pooled one (returned to the pool on exit).
+Connect = Callable[[], AbstractContextManager[psycopg.Connection]]
+
 CHUNK_COLUMNS: Final = (
     "c.id, c.text, c.section, d.source, d.ref, d.codes, d.ruling_date, d.codes_current, d.url"
 )
@@ -102,7 +107,7 @@ def read_collection(conn: psycopg.Connection, name: str) -> StoredCollection:
 class PgVectorRetriever(BaseRetriever):
     model_config = ConfigDict(arbitrary_types_allowed=True)
 
-    connect: Callable[[], psycopg.Connection]
+    connect: Connect
     collection: str
     embedding_model: str
     embeddings: Embeddings
