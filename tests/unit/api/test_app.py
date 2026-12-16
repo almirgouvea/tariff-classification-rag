@@ -3,6 +3,7 @@
 import dataclasses
 import logging
 from collections.abc import Callable, Iterator
+from datetime import UTC, datetime
 from typing import Any
 
 import anthropic
@@ -252,3 +253,23 @@ def test_error_after_the_answer_is_a_generic_500(client_for: Callable[..., TestC
     assert response.status_code == 500
     assert response.json() == {"error": "internal_error"}
     assert "pw-in-msg" not in response.text
+
+
+def test_classify_returns_429_with_retry_after(client_for: Callable[..., TestClient]) -> None:
+    from tariff_classifier.api.limits import RateLimiter
+
+    limiter = RateLimiter(per_minute=1, per_day=200, now=lambda: datetime(2026, 12, 15, tzinfo=UTC))
+    client = client_for(dataclasses.replace(fake_service(), limiter=limiter))
+    assert client.post("/classify", json={"description": DESCRIPTION}).status_code == 200
+    refused = client.post("/classify", json={"description": DESCRIPTION})
+    assert refused.status_code == 429
+    assert refused.json() == {"error": "rate_limited"}
+    assert refused.headers["Retry-After"] == "60"
+
+
+def test_health_is_not_rate_limited(client_for: Callable[..., TestClient]) -> None:
+    from tariff_classifier.api.limits import RateLimiter
+
+    limiter = RateLimiter(per_minute=1, per_day=1, now=lambda: datetime(2026, 12, 15, tzinfo=UTC))
+    client = client_for(dataclasses.replace(fake_service(), limiter=limiter))
+    assert [client.get("/health").status_code for _ in range(3)] == [200, 200, 200]

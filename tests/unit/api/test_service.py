@@ -122,3 +122,17 @@ def test_unreachable_pool_fails_startup_without_secret(caplog: pytest.LogCapture
 
 def test_psycopg_pool_logger_is_silenced() -> None:
     assert service_module.POOL_LOGGER.getEffectiveLevel() >= logging.CRITICAL
+
+
+def test_load_service_builds_the_limiter_from_settings(tmp_path: Path) -> None:
+    pool = FakePool(FakeConn())
+    s = settings().model_copy(update={"api_rate_per_minute": 2, "api_daily_questions": 5})
+    service = load_service(
+        s, tmp_path, open_pool=lambda url: pool, build=lambda *a, **k: Assembled()
+    )
+    assert service.limiter is not None
+    assert (service.limiter.per_minute, service.limiter.per_day) == (2, 5)
+    unlimited = load_service(
+        s, tmp_path, open_pool=lambda url: pool, build=lambda *a, **k: Assembled(), rate_limit=False
+    )
+    assert unlimited.limiter is None

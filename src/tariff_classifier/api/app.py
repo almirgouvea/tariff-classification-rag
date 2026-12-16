@@ -23,6 +23,7 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 
 from tariff_classifier.api.errors import is_unavailable
+from tariff_classifier.api.limits import retry_after_header
 from tariff_classifier.api.schemas import (
     MAX_CHARS,
     MIN_CHARS,
@@ -100,6 +101,16 @@ def create_app(
     @app.post("/classify", response_model=ClassifyResponse)
     def classify(body: ClassifyRequest, request: Request) -> JSONResponse:
         service: Service = request.app.state.service
+        if service.limiter is not None:
+            client = request.client.host if request.client else "unknown"
+            wait = service.limiter.check(client)
+            if wait is not None:
+                log.info("status=429 outcome=rate_limited")
+                return JSONResponse(
+                    {"error": "rate_limited"},
+                    status_code=429,
+                    headers={"Retry-After": retry_after_header(wait)},
+                )
         request_id = uuid4().hex
         headers = {"X-Request-ID": request_id}
         start = clock()

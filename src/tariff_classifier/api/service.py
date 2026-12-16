@@ -8,7 +8,7 @@ through the composition root, so the API serves exactly the system the evaluatio
 import logging
 from collections.abc import Callable
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, Final, Protocol
 
@@ -17,6 +17,7 @@ from langchain_core.runnables import RunnableConfig
 from psycopg_pool import ConnectionPool
 from pydantic import SecretStr
 
+from tariff_classifier.api.limits import RateLimiter
 from tariff_classifier.assembly import build_rag_classifier
 from tariff_classifier.config import ServiceSettings
 from tariff_classifier.errors import ConfigurationError
@@ -44,6 +45,7 @@ class Service:
     health: Callable[[], tuple[str, datetime]]  # raises when the index is unreachable
     trace_config: Callable[[str], RunnableConfig | None]  # per request id
     close: Callable[[], None]
+    limiter: RateLimiter | None = None  # None: no limits (the evaluation through HTTP)
 
 
 class Pool(Protocol):
@@ -96,6 +98,7 @@ def load_service(
     *,
     open_pool: Callable[[SecretStr], Pool] = open_reader_pool,
     build: Callable[..., Any] = build_rag_classifier,
+    rate_limit: bool = True,
 ) -> Service:
     collection = settings.service_collection
     pool = open_pool(settings.reader_database_url)
@@ -139,4 +142,11 @@ def load_service(
         health=health,
         trace_config=trace_config,
         close=close,
+        limiter=RateLimiter(
+            settings.api_rate_per_minute,
+            settings.api_daily_questions,
+            now=lambda: datetime.now(UTC),
+        )
+        if rate_limit
+        else None,
     )
