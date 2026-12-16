@@ -252,8 +252,20 @@ def test_error_after_the_answer_is_a_generic_500(client_for: Callable[..., TestC
     service = dataclasses.replace(fake_service(), hts=BrokenTable(codes=frozenset(), sha256="x"))
     response = client_for(service).post("/classify", json={"description": DESCRIPTION})
     assert response.status_code == 500
-    assert response.json() == {"error": "internal_error"}
+    request_id = response.headers["X-Request-ID"]
+    assert response.json() == {"error": "internal_error", "request_id": request_id}
     assert "pw-in-msg" not in response.text
+
+
+def test_unexpected_errors_never_escape_the_app(caplog: pytest.LogCaptureFixture) -> None:
+    # An exception that leaves the app is logged by the server with its message and traceback.
+    service = dataclasses.replace(fake_service(), hts=BrokenTable(codes=frozenset(), sha256="x"))
+    caplog.set_level(logging.DEBUG)
+    with TestClient(create_app(lambda: service)) as client:  # re-raises server exceptions
+        response = client.post("/classify", json={"description": DESCRIPTION})
+    assert response.status_code == 500
+    assert "pw-in-msg" not in caplog.text
+    assert all(record.exc_info is None for record in caplog.records)
 
 
 def test_classify_returns_429_with_retry_after(client_for: Callable[..., TestClient]) -> None:

@@ -12,7 +12,7 @@ key or a database URL (rule 7). The log never holds the description itself eithe
 
 import logging
 import time
-from collections.abc import AsyncIterator, Callable
+from collections.abc import AsyncIterator, Awaitable, Callable
 from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Final
@@ -20,7 +20,7 @@ from uuid import uuid4
 
 from fastapi import FastAPI, Request
 from fastapi.exceptions import RequestValidationError
-from fastapi.responses import JSONResponse
+from fastapi.responses import JSONResponse, Response
 
 from tariff_classifier.api.errors import is_unavailable
 from tariff_classifier.api.limits import retry_after_header
@@ -80,6 +80,25 @@ def citations(result: RagResult) -> list[Citation]:
     return out
 
 
+def _response(
+    service: Service, request_id: str, result: RagResult, latency_ms: int
+) -> ClassifyResponse:
+    c = result.classification
+    entry = service.hts.entry(c.code) if c.code is not None else None
+    return ClassifyResponse(
+        request_id=request_id,
+        code=str(c.code) if c.code is not None else None,
+        abstained=c.code is None,
+        abstain_reason=c.abstain_reason,
+        hts=HtsInfo(description=entry.description, general_rate=entry.general_rate)
+        if entry
+        else None,
+        citations=citations(result),
+        cost_usd=c.cost_usd,
+        latency_ms=latency_ms,
+    )
+
+
 def create_app(
     load: Callable[[], Service] | None = None,
     *,
@@ -103,10 +122,16 @@ def create_app(
         log.info("status=422 outcome=invalid_request")
         return JSONResponse(INVALID, status_code=422)
 
-    @app.exception_handler(Exception)
-    async def unexpected(request: Request, error: Exception) -> JSONResponse:
-        log.error("status=500 error=%s", type(error).__name__)
-        return JSONResponse({"error": "internal_error"}, status_code=500)
+    @app.middleware("http")
+    async def unexpected(
+        request: Request, call_next: Callable[[Request], Awaitable[Response]]
+    ) -> Response:
+        # Caught here, an error never reaches the server, which would log its message and traceback.
+        try:
+            return await call_next(request)
+        except Exception as error:
+            log.error("status=500 error=%s", type(error).__name__)
+            return JSONResponse({"error": "internal_error"}, status_code=500)
 
     @app.post("/classify", response_model=ClassifyResponse)
     def classify(body: ClassifyRequest, request: Request) -> JSONResponse:
@@ -127,6 +152,8 @@ def create_app(
         chars = len(body.description)
         try:
             result = service.answer(body.description, service.trace_config(request_id))
+            latency_ms = round((clock() - start) * 1000)
+            response = _response(service, request_id, result, latency_ms)
         except Exception as error:
             status = 503 if is_unavailable(error) else 500
             log.warning(
@@ -142,26 +169,11 @@ def create_app(
                 else {"error": "internal_error", "request_id": request_id}
             )
             return JSONResponse(content, status_code=status, headers=headers)
-        latency_ms = round((clock() - start) * 1000)
-        c = result.classification
-        entry = service.hts.entry(c.code) if c.code is not None else None
-        response = ClassifyResponse(
-            request_id=request_id,
-            code=str(c.code) if c.code is not None else None,
-            abstained=c.code is None,
-            abstain_reason=c.abstain_reason,
-            hts=HtsInfo(description=entry.description, general_rate=entry.general_rate)
-            if entry
-            else None,
-            citations=citations(result),
-            cost_usd=c.cost_usd,
-            latency_ms=latency_ms,
-        )
         log.info(
             "request_id=%s status=200 outcome=%s cost_usd=%s latency_ms=%s description_chars=%s",
             request_id,
-            response.code or f"abstained:{c.abstain_reason}",
-            c.cost_usd,
+            response.code or f"abstained:{response.abstain_reason}",
+            response.cost_usd,
             latency_ms,
             chars,
         )
