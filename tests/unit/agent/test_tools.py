@@ -3,14 +3,18 @@
 import threading
 from typing import Any
 
+import pytest
 from langchain_core.callbacks import CallbackManagerForRetrieverRun
 from langchain_core.documents import Document
 from langchain_core.retrievers import BaseRetriever
+from pydantic import BaseModel
 
+from tariff_classifier.agent.prompt import tools_sha256
 from tariff_classifier.agent.tools import (
     BUDGET_MESSAGE,
     MAX_TOOL_CALLS,
     SEARCH_FIRST,
+    TOOL_ARGS,
     QuestionState,
     make_tools,
 )
@@ -190,3 +194,24 @@ def test_a_call_that_records_nothing_leaves_no_gap() -> None:
 
 def test_rag_prompt_hash_unchanged() -> None:
     assert rag_prompt_sha256() == "37a4d30f75f3"
+
+
+def test_refused_get_ruling_records_a_bounded_step() -> None:
+    state = QuestionState()
+    made = tools(state)
+    assert made["get_ruling"].invoke({"number": "N1 " + "x" * 5000}) == SEARCH_FIRST
+    assert state.steps == ["get_ruling_refused:invalid"]
+
+
+class Renamed(BaseModel):
+    text: str
+
+
+def test_tools_hash_covers_argument_schemas(monkeypatch: pytest.MonkeyPatch) -> None:
+    made = list(tools(QuestionState()).values())
+    assert {t.name: set(t.args) for t in made} == {
+        name: set(schema.model_fields) for name, schema in TOOL_ARGS.items()
+    }
+    before = tools_sha256()
+    monkeypatch.setitem(TOOL_ARGS, "search", Renamed)
+    assert tools_sha256() != before

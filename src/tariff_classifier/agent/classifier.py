@@ -143,7 +143,9 @@ class AgentClassifier:
                 outcome = "step_limit"
         if "refusal" in ledger.stop_reasons:
             outcome, parsed = "refused", None
-        elif "max_tokens" in ledger.stop_reasons[-1:]:
+        elif outcome != "step_limit" and "max_tokens" in ledger.stop_reasons[-1:]:
+            # A cut final answer is unparsable; a cut tool turn that ends at the call limit is
+            # still the limit's doing.
             outcome, parsed = "unparsable", None
         llm_cost = ledger.cost(self._price)
         query_cost = state.query_tokens * self._query_price_per_mtok / 1_000_000
