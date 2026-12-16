@@ -4,7 +4,7 @@
 
 A RAG assistant that suggests the tariff classification of an imported product and **cites the customs rulings that support it**, so an analyst can check the answer before the goods ship.
 
-> **Status:** stage 8 of 12 is done. Vector RAG over 256 chapter 85 rulings and the HTS scores 78% at 6 digits on the test set (42% for the LLM alone), and it runs as a local FastAPI service on a read-only database role. See the [results](#results) and the [roadmap](#roadmap).
+> **Status:** stage 9 of 12 is done. Vector RAG over 256 chapter 85 rulings and the HTS scores 78% at 6 digits on the test set (42% for the LLM alone), and it runs as a local FastAPI service on a read-only database role. A tool-using agent scored 86% on dev against the chain's 82%, a gain within noise at 4.6 times the cost, so the chain stays. See the [results](#results) and the [roadmap](#roadmap).
 
 ## The problem
 
@@ -278,7 +278,7 @@ Each stage ends with something working. No improvement is accepted without a num
 | 6 ✅ | Vector RAG, comparing 2 embedding models and 2 chunking strategies | Retrieval hit@k and MRR, accuracy, cost, citation quality |
 | 7 ✅ | Hybrid search and reranking | Seven search variants paired against the vector search; accuracy of the finalist |
 | 8 ✅ | FastAPI service, failure handling, evals in GitHub Actions | Cost and latency per question |
-| 9 | LangChain agent with 3 tools | Does the agent beat the chain? Tool choice accuracy |
+| 9 ✅ | LangChain agent with 3 tools | Does the agent beat the chain? Process adherence (searched, verified the code, rulings grounded) |
 | 10 | Second model provider, plus a free open-weight model | Claude vs. OpenAI vs. an open-weight model (NVIDIA Nemotron): accuracy, cost, latency |
 | 11 | MCP server exposing the tools | Works in an MCP client |
 | 12 | Demo, write-up and video | — |
@@ -295,7 +295,8 @@ Filled in as each stage is measured. Choices within a stage are compared on the 
 | Vector RAG: sections, voyage-4-large, 8 chunks (stage 6) | 80% [67.0–88.8] | 78% [64.8–87.2] | 74% [60.4–84.1] | 50% [36.6–63.4] | 6% | $0.0008 | 5.0 s median, 7.8 s p95 |
 | Hybrid search + Voyage rerank (stage 7) | not run on test: no gain on dev (see below) | | | | | | |
 | Vector RAG via the API (stage 8), **dev** | 84% [71.5–91.7] | 80% [67.0–88.8] | 76% [62.6–85.7] | 48% [34.8–61.5] | 8% | $0.0007 | 4.0 s median, 6.8 s p95 |
-| Agent with tools | | | | | | | |
+| Agent with 3 tools (stage 9), **dev** | 88% [76.2–94.4] | 86% [73.8–93.0] | 82% [69.2–90.2] | 50% [36.6–63.4] | 2% | $0.0032 | 8.9 s median, 18.1 s p95 |
+| Agent with tools, test | not run: no significant gain on dev (see the agent section) | | | | | | |
 
 The stage-8 row is on **dev**, not test: it checks that the service serves the measured system, not a new configuration (rule 9). The `rag-api` classifier sends each dev case through the real app (validation, serialization, error handling, the pool on the read-only role) in process. Against the stage-6 `rag-vector` dev run (82% at 6 digits), it answered 1 case more and 2 cases fewer correctly: 80%, McNemar p = 1.0, the run-to-run noise of the model. The same day the retrieval gate, on the read-only role, matched the published search exactly (hit@8 46/50, MRR 0.702).
 
@@ -408,6 +409,26 @@ The report also shows model and tool calls per question (mean and p95) and how o
 
 **Decision rule, fixed before the first run.** The agent replaces the chain only if, on dev, it is better at 6 digits by McNemar p < 0.05 **and** gets more cases right than it loses, against the stage-6 `rag-vector` dev run (82%, 41/50). At most 3 dev runs, the last being the one that decides; between runs only the agent prompt, the tool descriptions and output formats, and code defects may change. The test set runs only if the agent wins.
 
+**Results on dev.** Two runs, the second deciding (the third allowed run was not needed: no prompt change could plausibly reach the bar, and more tries would fit the dev set).
+
+| | Chain (stage 6) | Agent, run 1 | Agent, run 2 |
+| :---- | :----: | :----: | :----: |
+| Accuracy at 6 digits | 82% (41/50) | 82% (41/50) | 86% (43/50) |
+| Accuracy at 8 digits | 78% | 78% | 82% |
+| Out-of-scope cases abstained | 4/5 | 4/5 | 3/5 |
+| Citation precision | 100% | 100% | 95% |
+| Searched / verified the code / rulings grounded | — | 100% / 79% / 100% | 100% / 100% / 100% |
+| Model calls per question, mean (p95) | 1 | 3.0 (6) | 4.0 (7) |
+| Tool use: search / hts_lookup / get_ruling | — | 110 / 55 / 0 | 140 / 66 / 3 |
+| Cost per question | $0.0007 | $0.0022 | $0.0032 |
+| Latency, median | 4.7 s | 7.7 s | 8.9 s |
+| Against the chain at 6 digits (gained / lost, McNemar) | — | 3 / 3, p = 1.0 | 4 / 2, p = 0.69 |
+
+- **The agent fixes the cases it was built for.** The three chain errors with the right code already retrieved but not chosen were right in both runs: the agent compared the lines under the heading with `hts_lookup`. In run 2 a new search with other words also found one of the four codes the single search never retrieves.
+- **More steps also undo right answers.** In run 1 the agent searched up to four times and replaced a code a ruling supported with a residual provision ("other") in two cases. Run 1 also looked up codes from memory before any search (about 20 questions) and never read a ruling.
+- **Run 2 changed the prompt only:** search first, look up only codes seen in the evidence, prefer the most specific heading over residual ones, and check the exact final code. Process adherence went to 100% on all three rules, accuracy rose by 2 cases, and one of the two losses remained. One more out-of-scope product received a chapter 85 code.
+- **Decision: the chain stays.** +4 points with 4 gained and 2 lost is p = 0.69, far from the bar (about 7 gained against at most 1 lost), and it costs 4.6 times as much per question with nearly twice the latency. The test set was not run (rule 9). The runs are [`evals/runs/20261216-141542-rag-agent-dev/`](evals/runs/20261216-141542-rag-agent-dev/) and [`evals/runs/20261216-142750-rag-agent-dev/`](evals/runs/20261216-142750-rag-agent-dev/).
+
 ## Design decisions
 
 | Decision | Alternatives considered | Why |
@@ -509,4 +530,5 @@ The report also shows model and tool calls per question (mean and p95) and how o
 | A new abstain reason, `step_limit` | Count it as `unparsable` | It is a different failure (the agent ran out of calls, not out of format), and the report should show how often it happens |
 | Cost from a callback ledger of every model call | Add up the messages in the final state | `create_agent` raises on an answer that does not parse, and the messages are lost with the exception. The ledger sees every call as it ends, so a billed question always carries its cost |
 | Parallel tool calls allowed, each counted against the budget | Force one tool per turn | It is the model's default behaviour, and turning it off would change cost and latency. The per-question state is locked (LangChain may run parallel calls on threads), steps keep the order they were asked in, and a `get_ruling` in the same turn as the search that finds its ruling is refused |
+| Stage 9 stopped after 2 of the 3 allowed dev runs; the agent is not adopted and the test set was not run | Use the third run on another prompt change | Run 2 was 4 gained against 2 lost; the bar needs about 7 against 1. A third try would tune the prompt to the dev cases, which is what the run cap exists to prevent |
 | A tool's database or retriever error raises, even after paid calls | Turn it into an abstention | It is infrastructure, not the model's answer: the run records the error class and `--resume` retries the question, so an outage never counts as a wrong answer |
