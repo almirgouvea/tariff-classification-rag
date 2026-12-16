@@ -28,12 +28,7 @@ jobs:
       - run: uv run pytest
       # The demo page must build from the committed answers (offline, no keys).
       - name: Build the demo page
-        run: |
-          if [ -f demo/answers.json ]; then
-            uv run python -m tariff_classifier.demo build
-          else
-            echo "demo/answers.json not recorded yet; skipping"
-          fi
+        run: uv run python -m tariff_classifier.demo build
 
   integration:
     name: Integration tests (docker compose + pgvector)

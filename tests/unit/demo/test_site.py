@@ -4,6 +4,9 @@ import json
 from datetime import UTC, datetime
 from typing import Any
 
+import pytest
+from pydantic import ValidationError
+
 from tariff_classifier.api.schemas import Citation, HtsInfo
 from tariff_classifier.demo.record import DemoAnswer, RecordedExample, Recording
 from tariff_classifier.demo.site import CSP, METRICS_PATH, build_page, headline
@@ -125,7 +128,10 @@ def test_every_example_has_a_card_and_a_section() -> None:
 
 
 def test_non_matching_examples_are_left_out() -> None:
-    html = page(example(), example(id="N999999", title="Wrong one", matches=False))
+    wrong = example(
+        id="N999999", title="Wrong one", answer=answer(code="9999.99.9999"), matches=False
+    )
+    html = page(example(), wrong)
     assert "Wrong one" not in html and "N999999" not in html
 
 
@@ -137,3 +143,24 @@ def test_cbp_answer_shown() -> None:
 
 def test_footer_explains_the_redaction_marker() -> None:
     assert "[requester]" in page()
+
+
+def test_a_recorded_match_must_agree_with_the_answer() -> None:
+    with pytest.raises(ValidationError, match="does not agree"):
+        example(answer=answer(code="9999.99.9999"), matches=True)
+    with pytest.raises(ValidationError, match="does not agree"):
+        example(
+            expected_code=None,
+            kind="out_of_scope",
+            answer=answer(code=None, abstained=True, abstain_reason="unparsable", hts=None),
+            matches=True,
+        )
+
+
+def test_an_impossible_latency_is_rejected() -> None:
+    with pytest.raises(ValidationError):
+        answer(latency_ms=10**350)
+
+
+def test_footer_links_the_published_predictions() -> None:
+    assert "evals/runs/20261215-195519-rag-vector-test/predictions.jsonl" in page()

@@ -36,7 +36,10 @@ def test_matches_rule() -> None:
     assert matches(example(expected="8517.62.0010"), "8517.62.0010")
     assert not matches(example(expected="8517.62.0010"), "8517.62.0090")  # 8 digits only
     assert not matches(example(expected="8517.62.0010"), None)
-    assert matches(example(expected=None, kind="out_of_scope"), None)
+    oos = example(expected=None, kind="out_of_scope")
+    assert matches(oos, None, "out_of_scope")
+    assert not matches(oos, None, "unparsable")  # a failed answer is not the right call
+    assert not matches(oos, None)
     assert not matches(example(expected=None, kind="out_of_scope"), "8517.62.0010")
 
 
@@ -71,7 +74,7 @@ def test_write_is_atomic(tmp_path: Path) -> None:
     write_recording(path, record(service, [example()], now=NOW, commit="c"))
     data = json.loads(path.read_text(encoding="utf-8"))
     assert data["answers"][0]["id"] == "N300001"
-    assert not path.with_suffix(".tmp").exists()
+    assert sorted(p.name for p in tmp_path.iterdir()) == ["answers.json"]
     assert path.read_bytes().endswith(b"}\n") and b"\r\n" not in path.read_bytes()
 
 
@@ -118,6 +121,16 @@ def test_repo_examples_were_correct_in_the_published_run() -> None:
     }
     for ex in examples:
         prediction = published[ex.id]
-        assert matches(ex, prediction.code), ex.id
+        assert matches(ex, prediction.code, prediction.abstain_reason), ex.id
         if ex.kind == "in_scope":
             assert len(prediction.cited_rulings) >= 1, ex.id
+
+
+def test_write_leaves_other_temporary_files_alone(tmp_path: Path) -> None:
+    other = tmp_path / "answers.tmp"
+    other.write_bytes(b"another recording in progress\n")
+    write_recording(
+        tmp_path / "answers.json", record(fake_service(), [example()], now=NOW, commit="c")
+    )
+    assert other.read_bytes() == b"another recording in progress\n"
+    assert sorted(p.name for p in tmp_path.iterdir()) == ["answers.json", "answers.tmp"]

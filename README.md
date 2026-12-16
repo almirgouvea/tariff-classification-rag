@@ -6,7 +6,7 @@ A RAG assistant that suggests the tariff classification of an imported product a
 
 > **Status:** all 12 stages are done. Vector RAG over 256 chapter 85 rulings and the HTS scores 78% at 6 digits on the test set (42% for the LLM alone), and it runs as a local FastAPI service on a read-only database role. A tool-using agent scored 86% on dev against the chain's 82%, a gain within noise at 4.6 times the cost, so the chain stays. Two free open-weight models in the same pipeline tie or trail Claude Haiku on dev (82% and 78% against 82%) at 4 to 10 times the latency, so Haiku stays. The service also runs as a local MCP server, so MCP clients such as Claude Code can use it. See the [results](#results) and the [roadmap](#roadmap).
 
-**Demo:** [live page](https://almirgouvea.github.io/tariff-classification-rag/), with answers recorded from the real system. It shows selected test cases the system got right, each next to CBP's own ruling; every answer, right or wrong, is in the [results](#results).
+**Demo:** [live page](https://almirgouvea.github.io/tariff-classification-rag/), with answers recorded from the real system. It shows selected test cases the system got right, each next to CBP's own ruling; every answer, right or wrong, is in the [published predictions](evals/runs/20261215-195519-rag-vector-test/predictions.jsonl).
 
 ![The demo page: a gallery of products with their suggested codes, then one answer with the rulings it cited](docs/demo.gif)
 

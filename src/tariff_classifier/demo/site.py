@@ -19,7 +19,9 @@ from tariff_classifier.api.schemas import Citation
 from tariff_classifier.demo.record import RecordedExample, Recording
 
 REPO_URL: Final = "https://github.com/almirgouvea/tariff-classification-rag"
-RESULTS_URL: Final = f"{REPO_URL}#results"
+PREDICTIONS_URL: Final = (
+    f"{REPO_URL}/blob/main/evals/runs/20261215-195519-rag-vector-test/predictions.jsonl"
+)
 RULING_URL: Final = "https://rulings.cbp.gov/ruling/{ref}"
 CSP: Final = "default-src 'none'; style-src 'unsafe-inline'; img-src 'self' data:"
 METRICS_PATH: Final = Path("evals/runs/20261215-195519-rag-vector-test/metrics.json")
@@ -242,7 +244,8 @@ def build_page(recording: Recording, numbers: Headline) -> str:
         f"<p>These are selected correct answers from the held-out test set, recorded on "
         f"{_e(date)} from commit {_e(recording.commit[:7])}, each shown next to CBP's own "
         f"ruling. The system is right {_pct(numbers.accuracy_6)} of the time at 6 digits; "
-        f'every answer, right or wrong, is in the <a href="{_e(RESULTS_URL)}">results</a>.</p>'
+        f'every answer, right or wrong, is in the <a href="{_e(PREDICTIONS_URL)}">published '
+        "predictions</a>.</p>"
         "<p>Ruling passages are quoted as indexed: the requester's name is replaced with "
         "[requester].</p>"
         "<p>Not legal advice. Not affiliated with US Customs and Border Protection.</p>\n"

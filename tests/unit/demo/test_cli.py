@@ -88,3 +88,16 @@ def test_build_writes_the_page(tmp_path: Path) -> None:
     rc = main(["build"], demo_dir=tmp_path, site_dir=tmp_path / "site")
     assert rc == 0
     assert "<!DOCTYPE html>" in (tmp_path / "site" / "index.html").read_text("utf-8")
+
+
+def test_build_refuses_a_match_that_disagrees(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    from tests.unit.demo.test_site import recording
+
+    data = json.loads(recording().model_dump_json())
+    data["answers"][0]["answer"]["code"] = "9999.99.9999"
+    (tmp_path / "answers.json").write_text(json.dumps(data), encoding="utf-8")
+    rc = main(["build"], demo_dir=tmp_path, site_dir=tmp_path / "site")
+    assert rc == 1 and capsys.readouterr().err.startswith("error: cannot build the demo page (")
+    assert not (tmp_path / "site").exists()

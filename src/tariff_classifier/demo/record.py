@@ -9,13 +9,15 @@ test rulings were never in the index (rule 5).
 """
 
 import json
+import os
+import tempfile
 import time
 from collections.abc import Callable, Sequence
 from datetime import datetime
 from pathlib import Path
-from typing import Final, Literal
+from typing import Final, Literal, Protocol, Self
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, model_validator
 
 from tariff_classifier.api.response import build_response
 from tariff_classifier.api.schemas import Citation, HtsInfo
@@ -24,6 +26,7 @@ from tariff_classifier.evalset.publish import EvalCase
 
 MAX_EXAMPLES: Final = 20
 CASES_PATH: Final = Path("evals/test.jsonl")
+MAX_LATENCY_MS: Final = 3_600_000
 
 
 class Example(BaseModel):
@@ -43,7 +46,7 @@ class DemoAnswer(BaseModel):
     hts: HtsInfo | None
     citations: list[Citation]
     cost_usd: float | None
-    latency_ms: int
+    latency_ms: int = Field(ge=0, le=MAX_LATENCY_MS)
 
 
 class RecordedExample(BaseModel):
@@ -54,6 +57,13 @@ class RecordedExample(BaseModel):
     kind: Literal["in_scope", "out_of_scope"]
     answer: DemoAnswer
     matches: bool
+
+    @model_validator(mode="after")
+    def _matches_agrees(self) -> Self:
+        # The page trusts `matches`; an edited file must not turn a wrong answer into a right one.
+        if self.matches != matches(self, self.answer.code, self.answer.abstain_reason):
+            raise ValueError("matches does not agree with the recorded answer")
+        return self
 
 
 class Recording(BaseModel):
@@ -72,10 +82,21 @@ def _digits(code: str) -> str:
     return code.replace(".", "").strip()
 
 
-def matches(example: Example, code: str | None) -> bool:
-    """In scope: the same 10-digit code as CBP's. Out of scope: no code."""
+class _Expected(Protocol):
+    @property
+    def expected_code(self) -> str | None: ...
+    @property
+    def kind(self) -> Literal["in_scope", "out_of_scope"]: ...
+
+
+def matches(example: _Expected, code: str | None, abstain_reason: str | None = None) -> bool:
+    """In scope: the same 10-digit code as CBP's. Out of scope: an out-of-scope abstention.
+
+    Stricter than the evaluation, which counts any missing code as right on an out-of-scope
+    case: a refusal or an unreadable answer is not shown as the right call.
+    """
     if example.kind == "out_of_scope":
-        return code is None
+        return code is None and abstain_reason == "out_of_scope"
     if code is None or example.expected_code is None:
         return False
     return _digits(code) == _digits(example.expected_code)
@@ -137,16 +158,20 @@ def record(
                 expected_code=example.expected_code,
                 kind=example.kind,
                 answer=answer,
-                matches=matches(example, answer.code),
+                matches=matches(example, answer.code, answer.abstain_reason),
             )
         )
     return Recording(recorded_at=now, commit=commit, config=dict(service.config), answers=answers)
 
 
 def write_recording(path: Path, recording: Recording) -> None:
-    """Write to a temporary file, then replace: a failed write leaves the old file."""
-    tmp = path.with_suffix(".tmp")
+    """Write to a unique temporary file, then replace: a failed write leaves the old file."""
     text = json.dumps(recording.model_dump(mode="json"), indent=2, ensure_ascii=False) + "\n"
-    with tmp.open("w", encoding="utf-8", newline="\n") as handle:
-        handle.write(text)
-    tmp.replace(path)
+    fd, name = tempfile.mkstemp(dir=path.parent, prefix=f".{path.name}.", suffix=".tmp")
+    tmp = Path(name)
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8", newline="\n") as handle:
+            handle.write(text)
+        tmp.replace(path)
+    finally:
+        tmp.unlink(missing_ok=True)
