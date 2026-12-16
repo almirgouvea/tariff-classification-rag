@@ -10,6 +10,7 @@ from tariff_classifier.api.service import Service
 from tariff_classifier.domain.models import AbstainReason, Classification, HTSCode
 from tariff_classifier.hts_table import HtsEntry, HtsTable
 from tariff_classifier.rag.vector_rag import RagResult
+from tariff_classifier.retrieval.vector import RulingReader
 
 BUILT = datetime(2026, 12, 15, 10, 0, tzinfo=UTC)
 COLLECTION = "sections__voyage-4-large"
@@ -69,6 +70,8 @@ def fake_service(
     answer: Callable[[str, RunnableConfig | None], RagResult] | None = None,
     health: Callable[[], tuple[str, datetime]] = healthy,
     trace_config: Callable[[str], RunnableConfig | None] = lambda request_id: None,
+    search: Callable[[str], list[Document]] | None = None,
+    read_ruling: RulingReader | None = None,
 ) -> Service:
     return Service(
         answer=answer or (lambda description, config: rag_result()),
@@ -76,4 +79,6 @@ def fake_service(
         health=health,
         trace_config=trace_config,
         close=nothing,
+        search=search or (lambda query: list(DOCS)),
+        read_ruling=read_ruling or (lambda ref: [d for d in DOCS if d.metadata["ref"] == ref]),
     )

@@ -146,6 +146,7 @@ def _nothing() -> None:
 @dataclass(frozen=True)
 class AssembledClassifier:
     classifier: VectorRagClassifier
+    retriever: BaseRetriever  # the classifier's search, also served alone by the MCP server
     config: dict[str, str]
     stored: StoredCollection
     hts: HtsTable
@@ -187,6 +188,7 @@ def make_classifier(
     )
     return AssembledClassifier(
         classifier=classifier,
+        retriever=retriever,
         config=rag_config(stored, spec, hts, sources, search, model),
         stored=stored,
         hts=hts,
