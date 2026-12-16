@@ -4,7 +4,7 @@
 
 A RAG assistant that suggests the tariff classification of an imported product and **cites the customs rulings that support it**, so an analyst can check the answer before the goods ship.
 
-> **Status:** stage 9 of 12 is done. Vector RAG over 256 chapter 85 rulings and the HTS scores 78% at 6 digits on the test set (42% for the LLM alone), and it runs as a local FastAPI service on a read-only database role. A tool-using agent scored 86% on dev against the chain's 82%, a gain within noise at 4.6 times the cost, so the chain stays. See the [results](#results) and the [roadmap](#roadmap).
+> **Status:** stage 10 of 12 is done. Vector RAG over 256 chapter 85 rulings and the HTS scores 78% at 6 digits on the test set (42% for the LLM alone), and it runs as a local FastAPI service on a read-only database role. A tool-using agent scored 86% on dev against the chain's 82%, a gain within noise at 4.6 times the cost, so the chain stays. Two free open-weight models in the same pipeline tie or trail Claude Haiku on dev (82% and 78% against 82%) at 4 to 10 times the latency, so Haiku stays. See the [results](#results) and the [roadmap](#roadmap).
 
 ## The problem
 
@@ -279,7 +279,7 @@ Each stage ends with something working. No improvement is accepted without a num
 | 7 ✅ | Hybrid search and reranking | Seven search variants paired against the vector search; accuracy of the finalist |
 | 8 ✅ | FastAPI service, failure handling, evals in GitHub Actions | Cost and latency per question |
 | 9 ✅ | LangChain agent with 3 tools | Does the agent beat the chain? Process adherence (searched, verified the code, rulings grounded) |
-| 10 | Second model provider: Claude vs. two open-weight model families (Nemotron, Qwen) via NVIDIA | Accuracy, tokens and latency per question |
+| 10 ✅ | Second model provider: Claude vs. two open-weight model families (Nemotron, Qwen) via NVIDIA | Accuracy, tokens and latency per question |
 | 11 | MCP server exposing the tools | Works in an MCP client |
 | 12 | Demo, write-up and video | — |
 
@@ -297,6 +297,9 @@ Filled in as each stage is measured. Choices within a stage are compared on the 
 | Vector RAG via the API (stage 8), **dev** | 84% [71.5–91.7] | 80% [67.0–88.8] | 76% [62.6–85.7] | 48% [34.8–61.5] | 8% | $0.0007 | 4.0 s median, 6.8 s p95 |
 | Agent with 3 tools (stage 9), **dev** | 88% [76.2–94.4] | 86% [73.8–93.0] | 82% [69.2–90.2] | 50% [36.6–63.4] | 2% | $0.0032 | 8.9 s median, 18.1 s p95 |
 | Agent with tools, test | not run: no significant gain on dev (see the agent section) | | | | | | |
+| Vector RAG, Qwen4 35B-A3B via NVIDIA (stage 10), **dev** | 84% [71.5–91.7] | 82% [69.2–90.2] | 76% [62.6–85.7] | 50% [36.6–63.4] | 4% | $0.00002 | 15.5 s median, 129 s p95 |
+| Vector RAG, Nemotron 3.5 Lightning 30B-A3B via NVIDIA (stage 10), **dev** | 78% [64.8–87.2] | 78% [64.8–87.2] | 70% [56.2–80.9] | 46% [33.0–59.6] | 2% | $0.00002 | 42.9 s median, 87.1 s p95 |
+| Other models, test | not run: neither beats Haiku on dev (see the stage-10 section) | | | | | | |
 
 The stage-8 row is on **dev**, not test: it checks that the service serves the measured system, not a new configuration (rule 9). The `rag-api` classifier sends each dev case through the real app (validation, serialization, error handling, the pool on the read-only role) in process. Against the stage-6 `rag-vector` dev run (82% at 6 digits), it answered 1 case more and 2 cases fewer correctly: 80%, McNemar p = 1.0, the run-to-run noise of the model. The same day the retrieval gate, on the read-only role, matched the published search exactly (hit@8 46/50, MRR 0.702).
 
@@ -455,6 +458,26 @@ uv run python -m tariff_classifier.evaluation run --classifier rag-vector \
 **Tokens per question.** Runs now record input and output tokens per question, and the report shows their means. Tokenizers differ, so the counts compare runs of one model, not models with each other; the trial price is $0, so their cost per question is only the Voyage query embedding (about $0.00002) and says nothing about the models. Latency is comparable but includes the shared trial endpoint's load.
 
 **Decision rule, fixed before the runs.** One dev run per model. A model replaces Haiku only if, on dev, it is better at 6 digits by McNemar p < 0.05 **and** gets more cases right than it loses, against the stage-6 `rag-vector` dev run (82%, 41/50). A new Haiku run with the current code gives its tokens and latency; it does not move the reference. The test set runs only for a model that wins.
+
+**Results on dev.** One run per model, all 55 questions answered with no errors.
+
+| | Haiku 5.5 (stage 6) | Haiku 5.5 (new run) | Qwen4 35B-A3B | Nemotron 3.5 Lightning 30B-A3B |
+| :---- | :----: | :----: | :----: | :----: |
+| Accuracy at 6 digits | 82% (41/50) | 82% (41/50) | 82% (41/50) | 78% (39/50) |
+| Accuracy at 4 / 8 digits | 86% / 78% | 86% / 78% | 84% / 76% | 78% / 70% |
+| In-scope abstentions | 2 | 2 | 2 (both cut at 16,384 tokens) | 1 (invented code) |
+| Out-of-scope cases abstained | 4/5 | 4/5 | 3/5 | 3/5 |
+| Citation precision | 100% | 100% | 95% | 94% |
+| Tokens per question, input / output | — | 3,593 / 682 | 2,393 / 3,340 | 2,364 / 3,728 |
+| Latency, median (p95) | 4.7 s | 4.2 s (8.2 s) | 15.5 s (129 s) | 42.9 s (87 s) |
+| Cost per question | $0.0007 | $0.0007 | $0.00002 (query embedding only) | $0.00002 (query embedding only) |
+| Against the stage-6 run at 6 digits (gained / lost, McNemar) | — | 1 / 1, p = 1.0 | 3 / 3, p = 1.0 | 2 / 4, p = 0.69 |
+
+- **Decision: Haiku stays.** Neither open-weight model is better at 6 digits (Qwen ties, Nemotron is 2 cases lower), so the test set was not run (rule 9).
+- **The system does not hinge on Claude.** With the same retrieval, prompt and checks, a free 3B-active open-weight model reaches the same 6-digit accuracy. The retrieval and the validation carry most of the result; the model matters more for the edges: both open models gave a chapter 85 code to one more out-of-scope product, and cited a few rulings that do not support their code.
+- **What the free models cost instead is time and tokens.** They reason before answering: about 5 times Haiku's output tokens, 3.7 to 10 times its median latency, and a long tail on the shared trial endpoint (one Qwen call took over two minutes). Two Qwen answers used the whole 16,384-token budget and were cut, so they count as abstentions.
+- Input token counts differ for the same prompts (3,593 against about 2,380): the tokenizers differ, which is why tokens compare runs of one model only.
+- The new Haiku run matched the stage-6 run (82%, 1 gained and 1 lost), the run-to-run noise against which the other two differences should be read. The runs are [`evals/runs/20261216-164818-rag-vector-dev/`](evals/runs/20261216-164818-rag-vector-dev/), [`evals/runs/20261216-164827-rag-vector-dev/`](evals/runs/20261216-164827-rag-vector-dev/) (Qwen) and [`evals/runs/20261216-164833-rag-vector-dev/`](evals/runs/20261216-164833-rag-vector-dev/) (Nemotron).
 
 ## Design decisions
 
