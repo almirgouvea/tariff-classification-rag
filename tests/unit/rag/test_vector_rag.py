@@ -142,3 +142,41 @@ def test_rerank_cost_is_added() -> None:
     )(DESCRIPTION)
     assert plain.cost_usd is not None and with_price.cost_usd is not None
     assert with_price.cost_usd - plain.cost_usd == pytest.approx(0.05)
+
+
+class Recording(BaseRetriever):
+    documents: list[Document]
+    configs: list[Any] = Field(default_factory=list)
+
+    def _get_relevant_documents(
+        self, query: str, *, run_manager: CallbackManagerForRetrieverRun
+    ) -> list[Document]:
+        self.configs.append(run_manager.metadata)
+        return self.documents
+
+
+def test_answer_returns_documents_and_classification() -> None:
+    result = classifier(model(answer("8517.62.0090", "N300002"))).answer(DESCRIPTION)
+    assert str(result.classification.code) == "8517.62.0090"
+    assert result.classification.cited_rulings == ("N300002",)
+    assert [d.metadata["ref"] for d in result.documents] == ["N300001", "8517.62.0090", "N300002"]
+
+
+def test_call_returns_the_classification_of_answer() -> None:
+    c = classifier(model(answer("8517.62.0090", "N300001")))
+    assert c(DESCRIPTION) == c.answer(DESCRIPTION).classification
+
+
+def test_answer_uses_per_call_config() -> None:
+    retriever = Recording(documents=DOCS)
+    c = VectorRagClassifier(
+        retriever,
+        model(answer("8517.62.0090")),
+        valid_codes=VALID,
+        price=PRICES["claude-haiku-5-5"],
+        query_price_per_mtok=0.12,
+        invoke_config={"metadata": {"who": "constructor"}},
+    )
+    c.answer(DESCRIPTION, config={"metadata": {"who": "request"}})
+    c.answer(DESCRIPTION)
+    assert [m.get("who") for m in retriever.configs] == ["request", "constructor"]

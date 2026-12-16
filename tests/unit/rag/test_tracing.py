@@ -128,3 +128,14 @@ def test_settings_error_with_langfuse_secret_does_not_leak(monkeypatch: pytest.M
     assert "LEAKCHECK" not in "".join(traceback.format_exception(excinfo.value))
     monkeypatch.setenv("DATABASE_URL", DB_URL)
     assert "LEAKCHECK" not in repr(Settings(_env_file=None))
+
+
+def test_for_session_keeps_handler_and_sets_session() -> None:
+    t = langfuse_tracing(_settings(), session_id="api-startup", tags=["api", "c"])
+    assert t is not None
+    config = t.for_session("req-123")
+    assert config.get("callbacks") == t.config.get("callbacks")
+    assert config.get("metadata") == {
+        "langfuse_session_id": "req-123",
+        "langfuse_tags": ["api", "c"],
+    }

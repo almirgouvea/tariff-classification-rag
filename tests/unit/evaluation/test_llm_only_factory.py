@@ -116,7 +116,8 @@ def _build(
 
 def test_config_has_exactly_the_documented_keys_and_no_secret(data_dir: Path) -> None:
     c = _build(data_dir)
-    assert set(c.config) == CONFIG_KEYS
+    assert set(c.config) == CONFIG_KEYS | {"timeout_s", "max_retries"}
+    assert (c.config["timeout_s"], c.config["max_retries"]) == ("30.0", "2")
     assert c.config["model"] == "claude-haiku-5-5" and c.config["effort"] == "medium"
     assert c.config["max_tokens"] == "4096" and c.config["structured_output"] == "json_schema"
     assert (c.config["price_input_per_mtok"], c.config["price_output_per_mtok"]) == ("0.1", "0.5")

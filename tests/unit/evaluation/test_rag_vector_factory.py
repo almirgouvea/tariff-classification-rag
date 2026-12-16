@@ -59,6 +59,7 @@ CONFIG_KEYS = {
     "k",
     "sources",
 }
+TIMEOUT_KEYS = {"timeout_s", "max_retries"}
 BUILT = datetime(2026, 12, 15, 10, 0, 0, tzinfo=UTC)
 VOYAGE_SPEC = EMBEDDINGS["voyage-4-large"]
 
@@ -190,7 +191,7 @@ def _build(
 
 def test_config_identifies_the_collection_and_holds_no_secret(data_dir: Path) -> None:
     c = _build(data_dir, sources="rulings")
-    assert set(c.config) == CONFIG_KEYS
+    assert set(c.config) == CONFIG_KEYS | TIMEOUT_KEYS
     assert c.config["collection"] == COLLECTION
     assert c.config["collection_inputs_sha256"] == "a" * 64
     assert c.config["collection_built_at"] == BUILT.isoformat()
@@ -289,12 +290,14 @@ def test_database_error_after_connecting_is_a_run_error_without_secrets(
     assert "LEAK" not in "".join(traceback.format_exception(excinfo.value))
 
 
-def test_default_rag_vector_config_is_unchanged(data_dir: Path) -> None:
+def test_rag_vector_config_keeps_previous_keys_and_adds_timeouts(data_dir: Path) -> None:
     seen_model: list[Any] = []
     factory = make_rag_vector(_settings, _model(seen_model), _fake_open(_stored()))
     classifier = factory(_context(data_dir))
     classifier.classify("a router")
-    assert set(classifier.config) == CONFIG_KEYS  # the stage-6 keys: same config hash
+    # The stage-6 keys, plus the provider timeouts added in stage 8 (they change behavior).
+    assert set(classifier.config) == CONFIG_KEYS | TIMEOUT_KEYS
+    assert (classifier.config["timeout_s"], classifier.config["max_retries"]) == ("30.0", "2")
     assert seen_model[0][1]["langfuse_tags"] == ["rag-vector", "dev", COLLECTION]
 
 

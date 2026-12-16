@@ -19,10 +19,7 @@ OFFLINE = ("tariff_classifier.evalset", "tariff_classifier.ingestion", "tariff_c
         "tariff_classifier.rag.vector_rag",
         "tariff_classifier.embeddings",
         "tariff_classifier.hts_table",
-        pytest.param(
-            "tariff_classifier.assembly",
-            marks=pytest.mark.xfail(strict=True, reason="created in task 3"),
-        ),
+        "tariff_classifier.assembly",
         pytest.param(
             "tariff_classifier.api.app",
             marks=pytest.mark.xfail(strict=True, reason="created in task 5"),
@@ -44,10 +41,7 @@ def test_query_time_modules_do_not_load_offline_packages(module: str) -> None:
 @pytest.mark.parametrize(
     "module",
     [
-        pytest.param(
-            "tariff_classifier.assembly",
-            marks=pytest.mark.xfail(strict=True, reason="created in task 3"),
-        ),
+        "tariff_classifier.assembly",
         pytest.param(
             "tariff_classifier.api.app",
             marks=pytest.mark.xfail(strict=True, reason="created in task 5"),

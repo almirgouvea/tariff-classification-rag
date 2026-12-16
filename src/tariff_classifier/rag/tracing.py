@@ -22,6 +22,12 @@ class Tracing:
     config: RunnableConfig
     close: Callable[[], None]
 
+    def for_session(self, session_id: str) -> RunnableConfig:
+        """The same handler and tags, grouped under another session (one per API request)."""
+        metadata = dict(self.config.get("metadata") or {})
+        metadata["langfuse_session_id"] = session_id
+        return {"callbacks": self.config.get("callbacks"), "metadata": metadata}
+
 
 def langfuse_tracing(
     settings: ProviderSettings, *, session_id: str, tags: Sequence[str]

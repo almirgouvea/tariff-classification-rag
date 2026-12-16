@@ -26,6 +26,10 @@ MODEL = "claude-haiku-5-5"
 EFFORT = "medium"  # the model's default, written out so run.json records it
 MAX_TOKENS = 4096  # room for thinking plus the JSON answer; a cut answer never counts
 STRUCTURED_OUTPUT: Final[Literal["json_schema"]] = "json_schema"
+# Stage 8: a hung call fails after 30 s; two retries (SDK backoff) on connection errors, 429 and
+# 5xx. Recorded in run.json because they change which questions get an answer.
+TIMEOUT_S: Final = 30.0
+MAX_RETRIES: Final = 2
 
 
 def build_structured_model(
@@ -35,7 +39,14 @@ def build_structured_model(
 
     No temperature: this model rejects any value other than the default.
     """
-    chat = ChatAnthropic(model=MODEL, api_key=api_key, effort=EFFORT, max_tokens=MAX_TOKENS)
+    chat = ChatAnthropic(
+        model=MODEL,
+        api_key=api_key,
+        effort=EFFORT,
+        max_tokens=MAX_TOKENS,
+        timeout=TIMEOUT_S,
+        max_retries=MAX_RETRIES,
+    )
     structured = chat.with_structured_output(schema, method=STRUCTURED_OUTPUT, include_raw=True)
     # With include_raw=True the output is always the raw/parsed/parsing_error dict, and the
     # model accepts any message list; LangChain's signature types both more loosely.

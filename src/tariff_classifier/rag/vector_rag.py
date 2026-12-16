@@ -12,6 +12,9 @@ answered, nothing raises; the cost adds the query embedding and, when a reranker
 tokens it processed, at their list prices.
 """
 
+from dataclasses import dataclass
+
+from langchain_core.documents import Document
 from langchain_core.retrievers import BaseRetriever
 from langchain_core.runnables import RunnableConfig
 
@@ -21,6 +24,14 @@ from tariff_classifier.rag.llm_only import StructuredModel
 from tariff_classifier.rag.pricing import Price
 from tariff_classifier.rag.prompt import build_rag_messages
 from tariff_classifier.tokens import estimate_tokens
+
+
+@dataclass(frozen=True)
+class RagResult:
+    """The answer and the passages it was given (the service shows the cited ones)."""
+
+    classification: Classification
+    documents: tuple[Document, ...]
 
 
 class VectorRagClassifier:
@@ -44,19 +55,26 @@ class VectorRagClassifier:
         self._invoke_config = invoke_config
 
     def __call__(self, description: str) -> Classification:
-        documents = self._retriever.invoke(description, config=self._invoke_config)
+        return self.answer(description).classification
+
+    def answer(self, description: str, config: RunnableConfig | None = None) -> RagResult:
+        """Classify with the retrieved passages; `config` replaces the constructor's (tracing)."""
+        invoke_config = config if config is not None else self._invoke_config
+        documents = self._retriever.invoke(description, config=invoke_config)
         messages = build_rag_messages(description, documents)
-        result = self._model.invoke(messages, config=self._invoke_config)
+        result = self._model.invoke(messages, config=invoke_config)
         outcome, parsed, llm_cost = read_answer(result, RagAnswer, self._valid_codes, self._price)
         query_cost = estimate_tokens(description) * self._query_price_per_mtok / 1_000_000
         # A reranker tags each chunk with the tokens it processed for this question.
         rerank_tokens = int(documents[0].metadata.get("rerank_tokens", 0)) if documents else 0
         query_cost += rerank_tokens * self._rerank_price_per_mtok / 1_000_000
         cost = llm_cost + query_cost if llm_cost is not None else None
+        evidence = tuple(documents)
         if not isinstance(outcome, HTSCode):
-            return Classification(code=None, abstain_reason=outcome, cost_usd=cost)
+            abstained = Classification(code=None, abstain_reason=outcome, cost_usd=cost)
+            return RagResult(abstained, evidence)
         retrieved = [
             d.metadata.get("ref", "") for d in documents if d.metadata.get("source") == "ruling"
         ]
         cited = valid_citations(parsed.cited_rulings if parsed else [], retrieved)
-        return Classification(code=outcome, cited_rulings=cited, cost_usd=cost)
+        return RagResult(Classification(code=outcome, cited_rulings=cited, cost_usd=cost), evidence)

@@ -11,16 +11,14 @@ The question is user text: it reaches SQL only as a query parameter. Lexemes com
 operators; hyphenated words keep their valid `<->` phrase. The connection is read-only.
 """
 
-from collections.abc import Callable
 from typing import Final
 
-import psycopg
 from langchain_core.callbacks import CallbackManagerForRetrieverRun
 from langchain_core.documents import Document
 from langchain_core.retrievers import BaseRetriever
 from pydantic import ConfigDict
 
-from tariff_classifier.retrieval.vector import CHUNK_COLUMNS, Sources, chunk_document
+from tariff_classifier.retrieval.vector import CHUNK_COLUMNS, Connect, Sources, chunk_document
 
 _SEARCH: Final = f"""
 WITH q AS (SELECT replace(plainto_tsquery('english', %s)::text, ' & ', ' | ')::tsquery AS query)
@@ -35,7 +33,7 @@ LIMIT %s
 class PgFullTextRetriever(BaseRetriever):
     model_config = ConfigDict(arbitrary_types_allowed=True)
 
-    connect: Callable[[], psycopg.Connection]
+    connect: Connect
     collection: str
     k: int = 8
     sources: Sources = "all"
