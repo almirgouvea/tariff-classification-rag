@@ -56,6 +56,7 @@ class Assembled:
         self.closed = False
         self.hts = table()
         self.tracing = None
+        self.config = {"collection": COLLECTION, "k": "8"}
 
         class Classifier:
             def answer(self, description: str, config: Any = None) -> Any:
@@ -100,6 +101,7 @@ def test_load_service_wires_answer_health_and_close(tmp_path: Path) -> None:
     assert service.answer("a router", None).classification.code is not None
     assert service.health() == (COLLECTION, BUILT)
     assert service.trace_config("r1") is None
+    assert service.config == {"collection": COLLECTION, "k": "8"}
     service.close()
     assert pool.closed and assembled.closed
 
