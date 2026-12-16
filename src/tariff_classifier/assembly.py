@@ -34,16 +34,12 @@ from tariff_classifier.errors import ConfigurationError
 from tariff_classifier.hts_table import HtsTable, load_hts
 from tariff_classifier.rag.answer import RagAnswer
 from tariff_classifier.rag.llm_only import (
-    EFFORT,
-    MAX_RETRIES,
-    MAX_TOKENS,
     MODEL,
-    STRUCTURED_OUTPUT,
-    TIMEOUT_S,
     StructuredModel,
     build_chat_model,
     build_structured_model,
 )
+from tariff_classifier.rag.models import DEFAULT_MODEL, MODELS, ModelSpec, build_nvidia_model
 from tariff_classifier.rag.pricing import PRICES
 from tariff_classifier.rag.prompt import rag_prompt_sha256
 from tariff_classifier.rag.tracing import Tracing, langfuse_tracing
@@ -69,6 +65,7 @@ MakeEmbeddings = Callable[[EmbeddingSpec, ProviderSettings], Embeddings]
 BuildModel = Callable[[SecretStr, type[RagAnswer]], StructuredModel]
 ReadCollection = Callable[[psycopg.Connection, str], StoredCollection]
 BuildChat = Callable[[SecretStr], BaseChatModel]
+BuildOther = Callable[[ModelSpec, ProviderSettings, type[RagAnswer]], StructuredModel]
 
 
 def open_retriever(
@@ -105,16 +102,21 @@ def rag_config(
     hts: HtsTable,
     sources: Sources,
     search: SearchSpec,
+    model: ModelSpec = MODELS[DEFAULT_MODEL],
 ) -> dict[str, str]:
-    """What identifies a vector RAG run (public: it goes into run.json; never a key)."""
-    price = PRICES[MODEL]
+    """What identifies a vector RAG run (public: it goes into run.json; never a key).
+
+    With the default model the keys and values are those of every run before stage 10;
+    another model adds `provider` and `price_note`.
+    """
+    price = model.price
     # built_at too: a rebuild with the same inputs still makes new vectors, so resuming a run
     # across a rebuild is refused.
-    return {
-        "model": MODEL,
-        "effort": EFFORT,
-        "max_tokens": str(MAX_TOKENS),
-        "structured_output": STRUCTURED_OUTPUT,
+    config = {
+        "model": model.model_id,
+        "effort": model.effort,
+        "max_tokens": str(model.max_tokens),
+        "structured_output": model.structured_output,
         "prompt_sha256": rag_prompt_sha256(),
         "hts_sha256": hts.sha256,
         "price_input_per_mtok": str(price.input_per_mtok),
@@ -126,11 +128,15 @@ def rag_config(
         "query_price_per_mtok": str(spec.price_per_mtok),
         "k": str(K_PROMPT),
         "sources": sources,
-        "timeout_s": str(TIMEOUT_S),
-        "max_retries": str(MAX_RETRIES),
+        "timeout_s": str(model.timeout_s),
+        "max_retries": str(model.max_retries),
         "embedding_timeout_s": str(VOYAGE_TIMEOUT_S) if spec.provider == "voyage" else "default",
         **search_config(search),
     }
+    if model.model_id != DEFAULT_MODEL:
+        config["provider"] = model.provider
+        config["price_note"] = model.price_note or ""
+    return config
 
 
 def _nothing() -> None:
@@ -159,23 +165,29 @@ def make_classifier(
     session_id: str,
     tags: Sequence[str],
     build_model: BuildModel = build_structured_model,
+    model: ModelSpec = MODELS[DEFAULT_MODEL],
+    build_other: BuildOther = build_nvidia_model,
 ) -> AssembledClassifier:
     """The classifier over an open retriever (the evaluation opens its own, to map errors)."""
-    if settings.anthropic_api_key is None:
-        raise ConfigurationError("ANTHROPIC_API_KEY is not set: add it to .env")
+    if model.provider == "anthropic":
+        if settings.anthropic_api_key is None:
+            raise ConfigurationError("ANTHROPIC_API_KEY is not set: add it to .env")
+        structured = build_model(settings.anthropic_api_key, RagAnswer)
+    else:
+        structured = build_other(model, settings, RagAnswer)
     tracing = langfuse_tracing(settings, session_id=session_id, tags=tags)
     classifier = VectorRagClassifier(
         retriever,
-        build_model(settings.anthropic_api_key, RagAnswer),
+        structured,
         valid_codes=hts.codes,
-        price=PRICES[MODEL],
+        price=model.price,
         query_price_per_mtok=spec.price_per_mtok,
         rerank_price_per_mtok=RERANK_PRICES[search.rerank] if search.rerank != "none" else 0.0,
         invoke_config=tracing.config if tracing else None,
     )
     return AssembledClassifier(
         classifier=classifier,
-        config=rag_config(stored, spec, hts, sources, search),
+        config=rag_config(stored, spec, hts, sources, search, model),
         stored=stored,
         hts=hts,
         tracing=tracing,
