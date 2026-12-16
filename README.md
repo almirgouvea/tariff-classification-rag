@@ -304,6 +304,22 @@ Keep keys in `.env`. Do not pass them with `claude mcp add -e` or an `env` block
 
 `search` and `classify` share the API's limits (`API_RATE_PER_MINUTE` per tool, `API_DAILY_QUESTIONS` in total). Failures reach the client as `unavailable: try again later` or `internal error (request id ...)`. The log, on stderr, holds the exception class and the request id, never the message, the description or the query. Stdout carries only the protocol.
 
+Checked at the end of stage 11 with a real client: Claude Code in non-interactive mode, run with a temporary MCP configuration that held no keys and with Claude Haiku as the client's model. The tool calls and results, shortened:
+
+```text
+classify(description="A cordless electric kettle, 1.7 l, 2200 W, with a detachable power base.")
+  → code 8516.71.0080 (Other electrothermic appliances > Coffee or tea makers > Other),
+    general rate 3.7%, citations [], cost_usd 0.00049, latency_ms 7203
+search(query="cordless electric kettle")
+  → 8 passages, all HTS lines (8516.71.0080, 8516.71.0060, ...): the index has no kettle ruling
+search(query="wireless earbuds with charging case")
+  → 8 passages from rulings N360577, N356495, N359291, ...
+get_ruling(number="N360577")
+  → its 3 passages (description, analysis, holding), requester redacted; holding 8517.62.0090
+```
+
+Before those calls, a description that a shell had cut to one character came back as `description must have 3 to 4000 characters`, and the client reported it rather than guessing.
+
 Without keys, `uv run pytest tests/unit/mcp_server` runs the four tools through an in-memory MCP client and a real stdio session over a fake service. CI also runs `tests/integration/test_mcp_server.py` against the Compose Postgres through the read-only role.
 
 ## Roadmap
