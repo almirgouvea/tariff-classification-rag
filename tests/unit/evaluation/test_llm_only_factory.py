@@ -80,7 +80,7 @@ class FakeHandler(BaseCallbackHandler):
 @pytest.fixture(autouse=True)
 def _no_langfuse(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(tracing, "Langfuse", FakeClient)
-    monkeypatch.setattr(tracing, "CallbackHandler", FakeHandler)
+    monkeypatch.setattr(tracing, "RedactingCallbackHandler", FakeHandler)
 
 
 def _model(code_for: Callable[[str], str | None]) -> Callable[[SecretStr], StructuredModel]:
