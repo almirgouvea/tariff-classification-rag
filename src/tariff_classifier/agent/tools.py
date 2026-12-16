@@ -15,6 +15,7 @@ import threading
 from collections.abc import Iterable
 from typing import Final
 
+from langchain_core.documents import Document
 from langchain_core.retrievers import BaseRetriever
 from langchain_core.tools import BaseTool, tool
 
@@ -60,6 +61,7 @@ class QuestionState:
         self.seen_rulings: list[str] = []
         self.tool_calls = 0
         self.query_tokens = 0
+        self.documents: list[Document] = []  # every passage a tool returned, in order
 
     def add_step(self, step: str) -> None:
         with self._lock:
@@ -83,6 +85,10 @@ class QuestionState:
     def has_seen(self, ref: str) -> bool:
         with self._lock:
             return ref in self.seen_rulings
+
+    def keep(self, documents: Iterable[Document]) -> None:
+        with self._lock:
+            self.documents.extend(documents)
 
     def add_query_tokens(self, tokens: int) -> None:
         with self._lock:
@@ -121,6 +127,7 @@ def make_tools(
             for d in documents
             if d.metadata.get("source") == "ruling"
         )
+        state.keep(documents)
         state.add_step("search")
         return f"<search_results>\n{format_chunks(documents)}</search_results>"
 
@@ -156,6 +163,7 @@ def make_tools(
             state.add_step(f"get_ruling_refused:{escape(ref)}")
             return SEARCH_FIRST
         documents = read_ruling(ref)
+        state.keep(documents)
         state.add_step(f"get_ruling:{ref}")
         return f'<ruling number="{escape(ref)}">\n{format_chunks(documents)}</ruling>'
 
