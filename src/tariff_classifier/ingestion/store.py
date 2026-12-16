@@ -162,16 +162,19 @@ def create_reader_role(
     The role can log in, read every table in `rag` (and tables created there later by this
     connection's role), and reach the schema holding pgvector (`extensions` on Supabase,
     `public` in the compose database). Every transaction defaults to read-only and statements
-    stop after 5 s. Running it again only resets the password and the grants. The password is
-    composed into the statement client-side and never printed.
+    stop after 5 s. Running it again only resets the password and the grants. Only a SCRAM
+    verifier of the password is sent, and nothing is printed.
     """
     name = sql.Identifier(role)
     exists = conn.execute("SELECT 1 FROM pg_roles WHERE rolname = %s", (role,)).fetchone()
     verb = sql.SQL("ALTER") if exists else sql.SQL("CREATE")
+    # A SCRAM verifier, hashed client-side: Postgres logs a failing statement verbatim, and
+    # hosted databases may log role DDL, so the plain password never travels in SQL.
+    verifier = conn.pgconn.encrypt_password(
+        password.get_secret_value().encode(), role.encode(), b"scram-sha-256"
+    )
     conn.execute(
-        sql.SQL("{} ROLE {} LOGIN PASSWORD {}").format(
-            verb, name, sql.Literal(password.get_secret_value())
-        )
+        sql.SQL("{} ROLE {} LOGIN PASSWORD {}").format(verb, name, sql.Literal(verifier.decode()))
     )
     conn.execute(sql.SQL("GRANT USAGE ON SCHEMA rag TO {}").format(name))
     conn.execute(sql.SQL("GRANT SELECT ON ALL TABLES IN SCHEMA rag TO {}").format(name))
