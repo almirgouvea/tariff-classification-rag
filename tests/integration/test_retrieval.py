@@ -197,3 +197,17 @@ def test_tsquery_syntax_in_the_question_is_harmless(url: str) -> None:
     question = "alpha's & | ! :* <-> ( \\ ; -- ' charger"
     texts = [d.page_content for d in fulltext(url).invoke(question)]
     assert "alpha charger" in texts
+
+
+def test_read_ruling_chunks_returns_only_that_ruling(url: str) -> None:
+    from tariff_classifier.retrieval.vector import ruling_reader
+
+    read = ruling_reader(lambda: connect_readonly(url), "t_retrieval")
+    docs = read("N300001")
+    assert [d.page_content for d in docs] == ["alpha charger", "beta cable"]
+    assert {d.metadata["ref"] for d in docs} == {"N300001"}
+    assert read("N300002")[0].page_content == "gamma lamp"
+    assert read("N000000") == []
+    other = ruling_reader(lambda: connect_readonly(url), "t_retrieval_other")
+    assert [d.page_content for d in other("N399999")] == ["alpha charger"]
+    assert other("N300001") == []
