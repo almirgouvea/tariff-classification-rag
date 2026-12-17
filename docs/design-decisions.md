@@ -1,6 +1,6 @@
 # Design decisions
 
-Every design choice, the alternatives considered and why, grouped by theme (119 decisions). [Back to the README](../README.md).
+Every design choice, the alternatives considered and why, grouped by theme (120 decisions). [Back to the README](../README.md).
 
 ## Product and scope
 
@@ -136,6 +136,7 @@ Every design choice, the alternatives considered and why, grouped by theme (119 
 | The duty rate comes from the local HTS file | Ask the model; leave it out | The rate is data, not reasoning: the code's own `general` column, or its nearest ancestor's. The model only picks the code, which is validated against the HTS |
 | The stage-8 run goes through the HTTP layer, in process (`rag-api`) | Call the classifier directly; a separate `uvicorn` | It exercises validation, serialization, errors and the pool, so the numbers describe the service. In process, the run's configuration is known without a config endpoint and no server has to be started first |
 | Retrieval gate in CI: fail if hit@8 on dev drops more than 1 case below the published result | Recompute the baseline; rerun the LLM on every PR | Search alone is cheap (55 query embeddings) and deterministic enough; 1 case absorbs the query-embedding noise seen in stage 7. It refuses to run if the index was rebuilt since the baseline |
+| API keys stay out of GitHub; the retrieval gate runs locally before a pull request that changes the search | Repository secrets, so the gate and the weekly dev run execute in CI | No key or database URL is stored outside the author's machine, and a public repository's workflows can't spend on them. CI still checks everything that needs no key (lint, types, unit and integration tests, the demo build); the workflow stays ready for forks that add their own secrets |
 | Official MCP Python SDK 2.x (`MCPServer`) | FastMCP 2 as a separate package; LangChain's MCP adapters | It is the reference implementation of the protocol and ships an in-memory client for tests. LangChain's adapters connect an agent to MCP servers as a client; they do not build a server |
 | stdio transport, local only | Streamable HTTP | The client starts the server itself, so there is no port, login or public endpoint to secure. Publishing is a stage 12 decision |
 | `classify` exposed beside the three research tools | Only the agent's three tools; only `classify` | `classify` returns the answer that was measured (78% at 6 digits on test). The research tools let any client's model work with the same index, which is the reason to offer MCP at all |

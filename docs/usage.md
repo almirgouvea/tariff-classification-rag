@@ -127,7 +127,13 @@ CI also runs `tests/integration/test_api.py`: a small collection with fake embed
 
 The test set never runs in CI: `evaluation run --set test` refuses when `GITHUB_ACTIONS=true` (rule 9).
 
-This repository configures no GitHub secrets, so both jobs print a warning and skip their paid steps, and the weekly schedule is commented out. To run them on a fork, add the repository secrets `READER_DATABASE_URL` (the read-only role, never the owner's URL), `VOYAGE_API_KEY`, `ANTHROPIC_API_KEY` and optionally `LANGFUSE_PUBLIC_KEY`, `LANGFUSE_SECRET_KEY` and `LANGFUSE_BASE_URL`, then uncomment the schedule. GitHub disables scheduled workflows after 60 days without repository activity.
+API keys stay out of this repository's GitHub settings by choice, so here both jobs print a warning and skip their paid steps, and the weekly schedule is commented out. Instead, the retrieval gate runs locally before any pull request that changes the search code, the embeddings or the dev set. It reads `DATABASE_URL` and `VOYAGE_API_KEY` from `.env`, searches on a read-only session and costs a fraction of a cent:
+
+```bash
+uv run python -m tariff_classifier.evaluation retrieval-gate --collection sections__voyage-4-large
+```
+
+To run both jobs on a fork, add the repository secrets `READER_DATABASE_URL` (the read-only role, never the owner's URL), `VOYAGE_API_KEY`, `ANTHROPIC_API_KEY` and optionally `LANGFUSE_PUBLIC_KEY`, `LANGFUSE_SECRET_KEY` and `LANGFUSE_BASE_URL`, then uncomment the schedule. GitHub disables scheduled workflows after 60 days without repository activity.
 
 ## Use it from an MCP client
 
