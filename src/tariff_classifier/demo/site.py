@@ -4,7 +4,7 @@ Every recorded value is escaped with `html.escape`: ruling passages and model ou
 never markup (the stage-12 XSS rule). The page has no JavaScript, and its CSP allows no script,
 font, or remote resource. Links go only to the repository and to CBP ruling pages rebuilt from
 a validated ruling number, never to a URL taken from recorded data. The numbers in the header
-come from the committed test run, so they always match the README.
+come from the committed test run, so they always match the published results.
 """
 
 from collections.abc import Mapping
