@@ -1,8 +1,9 @@
 # Evaluations that need provider keys and the hosted search index.
 #
-# This repository configures no GitHub secrets: keys stay in the author's local .env.
-# Without them, every job below prints a warning and skips its paid steps, so the
-# workflow stays green. To run it on your own fork, add these repository secrets
+# By choice, this repository configures no GitHub secrets: keys stay in the author's
+# local .env, and the retrieval gate runs locally before any pull request that changes
+# the search. Without secrets, every job below prints a warning and skips its paid steps,
+# so the workflow stays green. To run it on your own fork, add these repository secrets
 # (Settings > Secrets and variables > Actions):
 #   READER_DATABASE_URL  - URL of the read-only role (`ingestion create-reader`), never the owner's URL
 #   VOYAGE_API_KEY       - embeds the question (both jobs)
@@ -20,7 +21,7 @@ on:
       - src/tariff_classifier/evaluation/retrieval.py
       - evals/dev.jsonl
       - .github/workflows/evals.yml
-  # Weekly dev report. Off until the secrets above exist; GitHub also disables
+  # Weekly dev report. Off here, since this repository has no secrets; GitHub also disables
   # schedules after 60 days without repository activity.
   # schedule:
   #   - cron: "0 6 * * 1"

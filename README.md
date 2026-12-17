@@ -122,7 +122,7 @@ Seven search variants (vector and hybrid search, each alone and with an NVIDIA o
 | LangChain interfaces (`BaseChatModel`, `BaseRetriever`) for model and search; own `Protocol` only where LangChain has none | LangChain everywhere; pure ports and adapters | Decouples where it matters without re-wrapping abstractions that are already swappable |
 | Claude Haiku 5.5 kept from baseline to service | Larger Claude models; free open-weight models | Cents per run, so configurations could be compared freely; the open models matched or trailed it at several times the latency |
 
-All 119 decisions, grouped by theme: [docs/design-decisions.md](docs/design-decisions.md).
+All 120 decisions, grouped by theme: [docs/design-decisions.md](docs/design-decisions.md).
 
 ## 8. Engineering and Security
 
@@ -130,7 +130,7 @@ All 119 decisions, grouped by theme: [docs/design-decisions.md](docs/design-deci
 - **Secrets never reach logs or errors:** keys are `SecretStr`, the database URL is hidden from `repr`, database errors never echo the driver's message, and tests assert that no secret appears in a full traceback.
 - **Cost abuse:** a maximum description length, a cap on retrieved chunks and output tokens, and rate limits (per client address on the API, per tool on the MCP server).
 - **Safe rendering:** the demo page has no JavaScript, escapes every recorded text and sends a Content Security Policy that allows no script.
-- **Tests and CI:** unit tests mock every provider call, so they run free and offline; integration tests run against the real Docker Compose Postgres; `ruff` and strict `mypy` run on every pull request. A retrieval gate (fail if search quality on dev drops) and a weekly dev run are written for CI and skip until API keys are added as repository secrets.
+- **Tests and CI:** unit tests mock every provider call, so they run free and offline; integration tests run against the real Docker Compose Postgres; `ruff` and strict `mypy` run on every pull request, and CI builds the demo page from the committed answers. None of this needs a key: API keys stay out of GitHub by choice. The retrieval gate (fail if search quality on dev drops) runs locally before any pull request that changes the search; it and a weekly dev run stay in the workflow for forks that add their own keys.
 
 ## 9. How to Use It
 
