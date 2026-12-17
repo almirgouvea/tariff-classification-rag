@@ -60,7 +60,7 @@ Brackets are 95% confidence intervals. All runs, predictions and metrics are com
 
 ## 4. Solution Strategy
 
-The work ran in 12 stages, each ending with something working and measured:
+The work ran in steps, each ending with something working and measured:
 
 1. **Collect the data politely:** one ruling per second through the public CROSS API, the HTS from its JSON API. Raw ruling text stays out of git, because rulings name the companies that asked.
 2. **Hold out the evaluation sets:** 55 dev and 55 test cases. Their rulings, near-duplicates and rulings that revoke them never enter the index.
