@@ -8,7 +8,10 @@ import pytest
 from langchain_core.callbacks import BaseCallbackHandler
 from langchain_core.messages import AIMessage, BaseMessage
 from langchain_core.runnables import RunnableLambda
+from langfuse._client.constants import LANGFUSE_TRACER_NAME
 from langfuse.langchain import CallbackHandler
+from opentelemetry.sdk.trace import ReadableSpan
+from opentelemetry.sdk.util.instrumentation import InstrumentationScope
 from pydantic import SecretStr
 
 from tariff_classifier.config import Settings
@@ -76,11 +79,31 @@ def test_tracing_config_carries_session_and_tags() -> None:
     [handler] = callbacks
     assert isinstance(handler, FakeHandler) and handler.public_key == "pk-lf-1"
     [client] = FakeClient.instances
-    assert client.kwargs == {
+    kwargs = dict(client.kwargs)
+    kwargs.pop("should_export_span")
+    assert kwargs == {
         "public_key": "pk-lf-1",
         "secret_key": "sk-lf-LEAK-9",
         "base_url": "https://cloud.langfuse.com",
     }
+
+
+def _span(scope: str) -> ReadableSpan:
+    return ReadableSpan(
+        name="anthropic.messages.create",
+        attributes={"gen_ai.provider.name": "anthropic"},
+        instrumentation_scope=InstrumentationScope(scope),
+    )
+
+
+def test_only_langfuse_spans_are_exported() -> None:
+    # The Anthropic SDK emits its own OpenTelemetry span for each call. Langfuse exports gen_ai
+    # spans by default, so the call showed twice in a trace and the trace's cost doubled.
+    langfuse_tracing(_settings(), session_id="r", tags=[])
+    [client] = FakeClient.instances
+    export = client.kwargs["should_export_span"]
+    assert export(_span(LANGFUSE_TRACER_NAME)) is True
+    assert export(_span("com.anthropic.sdk.python")) is False
 
 
 def test_close_flushes_and_swallows_errors(capsys: pytest.CaptureFixture[str]) -> None:

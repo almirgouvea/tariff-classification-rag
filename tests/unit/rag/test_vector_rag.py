@@ -1,9 +1,10 @@
 """The vector RAG classifier against a fake retriever and fake models (rule 6)."""
 
-from typing import Any
+from typing import Any, NamedTuple
+from uuid import UUID
 
 import pytest
-from langchain_core.callbacks import CallbackManagerForRetrieverRun
+from langchain_core.callbacks import BaseCallbackHandler, CallbackManagerForRetrieverRun
 from langchain_core.documents import Document
 from langchain_core.messages import AIMessage, BaseMessage
 from langchain_core.retrievers import BaseRetriever
@@ -13,6 +14,7 @@ from pydantic import Field
 from tariff_classifier.rag.answer import RagAnswer
 from tariff_classifier.rag.pricing import PRICES
 from tariff_classifier.rag.vector_rag import VectorRagClassifier
+from tariff_classifier.retrieval.errors import RetrievalError
 
 VALID = frozenset({"8517620090", "85044095"})
 USAGE = {"input_tokens": 800, "output_tokens": 1200, "total_tokens": 2000}
@@ -192,3 +194,70 @@ def test_vector_rag_records_tokens(parsed: RagAnswer | None) -> None:
         query_price_per_mtok=0.12,
     )(DESCRIPTION)
     assert (c.input_tokens, c.output_tokens) == (800, 1200)
+
+
+class Run(NamedTuple):
+    kind: str
+    name: str | None
+    run_id: UUID
+    parent: UUID | None
+
+
+class RunTree(BaseCallbackHandler):
+    """Records every run's parent, the way Langfuse builds a trace from them."""
+
+    def __init__(self) -> None:
+        self.runs: list[Run] = []
+
+    def on_chain_start(
+        self,
+        serialized: Any,
+        inputs: Any,
+        *,
+        run_id: UUID,
+        parent_run_id: UUID | None = None,
+        **kwargs: Any,
+    ) -> None:
+        self.runs.append(Run("chain", kwargs.get("name"), run_id, parent_run_id))
+
+    def on_retriever_start(
+        self,
+        serialized: Any,
+        query: str,
+        *,
+        run_id: UUID,
+        parent_run_id: UUID | None = None,
+        **kwargs: Any,
+    ) -> None:
+        self.runs.append(Run("retriever", kwargs.get("name"), run_id, parent_run_id))
+
+
+def test_one_question_is_one_trace_with_the_search_and_the_model_inside() -> None:
+    # Langfuse makes one trace per root run: a search and a model call with no common parent
+    # became two traces, and the search's trace had no session.
+    tree = RunTree()
+    classifier(model(answer("8517.62.0090")), config={"callbacks": [tree]})(DESCRIPTION)
+    roots = [r for r in tree.runs if r.parent is None]
+    assert [(r.kind, r.name) for r in roots] == [("chain", "classify_product")]
+    children = sorted(r.kind for r in tree.runs if r.parent == roots[0].run_id)
+    assert children == ["chain", "retriever"]
+
+
+class Failing(BaseRetriever):
+    def _get_relevant_documents(
+        self, query: str, *, run_manager: CallbackManagerForRetrieverRun
+    ) -> list[Document]:
+        raise RetrievalError("the search is unavailable")
+
+
+def test_a_search_error_still_raises_unchanged() -> None:
+    # The evaluation records the class and the API maps it to 503: the parent run must not wrap it.
+    rag = VectorRagClassifier(
+        Failing(),
+        model(answer("8517.62.0090")),
+        valid_codes=VALID,
+        price=PRICES["claude-haiku-5-5"],
+        query_price_per_mtok=0.12,
+    )
+    with pytest.raises(RetrievalError, match="the search is unavailable"):
+        rag(DESCRIPTION)

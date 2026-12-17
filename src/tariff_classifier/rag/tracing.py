@@ -4,6 +4,10 @@ Tracing is on only when both Langfuse keys are set. The client is built from Set
 .env file is read by pydantic-settings, not exported to the environment), and one trace per
 call is grouped into a session named after the evaluation run. Tracing never changes an
 answer: LangChain swallows callback errors, and close() never raises.
+
+Only the spans LangChain's callback records are exported. The Anthropic SDK also emits an
+OpenTelemetry span for each call, which Langfuse would export by default: the call would show
+twice in a trace and the trace's cost would double.
 """
 
 import sys
@@ -13,7 +17,7 @@ from typing import Any
 from uuid import UUID
 
 from langchain_core.runnables import RunnableConfig
-from langfuse import Langfuse
+from langfuse import Langfuse, is_langfuse_span
 from langfuse.langchain import CallbackHandler
 
 from tariff_classifier.config import ProviderSettings
@@ -107,6 +111,7 @@ def langfuse_tracing(
         public_key=public_key,
         secret_key=secret_key.get_secret_value(),
         base_url=settings.langfuse_base_url,
+        should_export_span=is_langfuse_span,
     )
     handler = RedactingCallbackHandler(public_key=public_key)
 
