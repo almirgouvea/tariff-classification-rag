@@ -1,6 +1,6 @@
 # Design decisions
 
-Every design choice, the alternatives considered and why, grouped by theme (120 decisions). [Back to the README](../README.md).
+Every design choice, the alternatives considered and why, grouped by theme (122 decisions). [Back to the README](../README.md).
 
 ## Product and scope
 
@@ -98,6 +98,8 @@ Every design choice, the alternatives considered and why, grouped by theme (120 
 | Cost computed in code from token counts and a dated price table | Langfuse's cost; no cost | Every answer carries its cost even with tracing off, and the price used is recorded in `run.json` |
 | A billed call never raises: refusals, unreadable answers and invented codes become abstentions with their cost | Raise and let the run record an error | A raised error loses the cost and would be retried at a new cost. Errors before the provider answers (network, authentication) still raise, and `--resume` retries them |
 | Langfuse Cloud, optional | Self-hosted Langfuse; no tracing | Self-hosting needs ClickHouse, Redis and object storage, too heavy for a laptop. Only public CBP descriptions, answers, token counts and, since stage 6, the retrieved chunks (redacted ruling excerpts and HTS lines) are sent. Tracing off changes nothing in the results, so it is not part of the configuration |
+| One trace per question: each answer runs as a `classify_product` run with the search and the model call inside | Search and model call traced as separate runs | Langfuse makes one trace per root run: separately, the search became a trace of its own with no session, and a question could not be read in one place |
+| Export only Langfuse's own spans (`should_export_span=is_langfuse_span`) | Langfuse's default export (any `gen_ai` span); turning off the Anthropic SDK's telemetry | The SDK's own span repeated the generation LangChain's callback records, so the call showed twice and the trace's cost doubled. Filtering where spans are exported also covers any other SDK that adds its own |
 | A separate prompt for RAG; the baseline prompt is untouched | One prompt for both | The baseline's runs stay valid, since its prompt hash does not change. The RAG prompt adds the evidence block and the citation rules; retrieved text is escaped and kept out of the instructions |
 | A model catalog (`rag/models.py`) and `run --model`, for `rag-vector` only | A new classifier per model; models for every classifier | One pipeline with the model as the only change isolates the model's effect. The agent and the API stay on the chosen model; extending them is a catalog entry when a model earns it |
 | Own NVIDIA adapter: bind the JSON schema as `response_format`, parse the reply ourselves | LangChain's `with_structured_output` | The NVIDIA integration does not support `include_raw`, which every classifier needs to keep the cost of an answer that does not parse. Binding the schema and parsing in one small function keeps the same contract: a bad reply becomes `unparsable` with its cost |

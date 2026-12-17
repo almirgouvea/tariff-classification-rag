@@ -44,4 +44,8 @@ flowchart LR
 
 **Chain first, agent later:** classification always follows the same steps (search, decide, cite), so it is a fixed chain. An agent was built afterwards, to be kept only if it measurably beat the chain; it did not (see [results](results.md)).
 
+**Observability:** each answer runs as one LangChain run, `classify_product`, with the search and the model call inside it, so Langfuse shows one question as one trace, grouped in a session per evaluation run or API request. Only Langfuse's own spans are exported: the Anthropic SDK also emits an OpenTelemetry span per call, which would show the call twice and double the trace's cost. Tracing is optional and never changes an answer, and a failed step reaches the trace as its error class only. The cost that counts is computed in code from the token counts; Langfuse's is a view of the same numbers. In the trace below, the search takes 4.0 s and the model 4.3 s, so retrieval is about half the latency; the prompt shows the description and the retrieved rulings in their own data blocks, apart from the instructions.
+
+![A Langfuse trace of one question: classify_product (8.38 s) contains the vector search (4.01 s) and the Claude Haiku 5.5 call (4.33 s, $0.000846), with the prompt's product description and retrieved rulings on the right](langfuse-trace.png)
+
 **Leakage guard:** rulings in the dev or test set never enter the search index, and neither do their near-duplicates or rulings that revoke or modify them, since those repeat the correct answer. Cited precedents stay: a ruling on a similar product is the evidence the assistant should find. The list is [`evals/index_exclusions.csv`](../evals/index_exclusions.csv).

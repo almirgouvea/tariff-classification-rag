@@ -10,13 +10,16 @@ This module depends on LangChain's BaseRetriever, never on a database: the calle
 where the passages come from. Billing follows the LLM-only rules: once the provider has
 answered, nothing raises; the cost adds the query embedding and, when a reranker ran, the
 tokens it processed, at their list prices.
+
+Each answer runs as one LangChain run named `classify_product`, with the search and the model
+call inside it, so a tracer such as Langfuse shows one question as one trace.
 """
 
 from dataclasses import dataclass
 
 from langchain_core.documents import Document
 from langchain_core.retrievers import BaseRetriever
-from langchain_core.runnables import RunnableConfig
+from langchain_core.runnables import RunnableConfig, RunnableLambda
 
 from tariff_classifier.domain.models import Classification, HTSCode
 from tariff_classifier.rag.answer import RagAnswer, read_answer, usage_tokens, valid_citations
@@ -53,16 +56,20 @@ class VectorRagClassifier:
         self._query_price_per_mtok = query_price_per_mtok
         self._rerank_price_per_mtok = rerank_price_per_mtok
         self._invoke_config = invoke_config
+        # The parent run of one answer; it passes its own config on, so both steps nest in it.
+        self._run = RunnableLambda(self._answer, name="classify_product")
 
     def __call__(self, description: str) -> Classification:
         return self.answer(description).classification
 
     def answer(self, description: str, config: RunnableConfig | None = None) -> RagResult:
         """Classify with the retrieved passages; `config` replaces the constructor's (tracing)."""
-        invoke_config = config if config is not None else self._invoke_config
-        documents = self._retriever.invoke(description, config=invoke_config)
+        return self._run.invoke(description, config if config is not None else self._invoke_config)
+
+    def _answer(self, description: str, config: RunnableConfig) -> RagResult:
+        documents = self._retriever.invoke(description, config=config)
         messages = build_rag_messages(description, documents)
-        result = self._model.invoke(messages, config=invoke_config)
+        result = self._model.invoke(messages, config=config)
         outcome, parsed, llm_cost = read_answer(result, RagAnswer, self._valid_codes, self._price)
         query_cost = estimate_tokens(description) * self._query_price_per_mtok / 1_000_000
         # A reranker tags each chunk with the tokens it processed for this question.
