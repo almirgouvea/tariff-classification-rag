@@ -83,7 +83,7 @@ Modules and their boundaries are in [docs/architecture.md](docs/architecture.md)
 
 ## 5. How It Was Evaluated
 
-- **Dev chooses, test reports.** Every configuration was chosen and tuned on the dev set. The test set was run once, to report the chosen system against the baseline,, and the code refuses to run it in CI.
+- **Dev chooses, test reports.** Every configuration was chosen and tuned on the dev set. The test set was run once, to report the chosen system against the baseline, and the code refuses to run it in CI.
 - **No leakage.** The 118 rulings in [`evals/index_exclusions.csv`](evals/index_exclusions.csv) (evaluation cases, their near-duplicates, rulings that revoke or modify them) are checked inside the transaction that builds the index.
 - **Paired comparisons.** With 50 cases a confidence interval is about ±14 points, so two systems are compared on the same cases with an exact McNemar test, which counts only the cases where they disagree.
 - **Decision rules fixed before the run.** A change is adopted only if McNemar p < 0.05 at 6 digits and it gains more cases than it loses.

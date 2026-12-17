@@ -6,8 +6,8 @@ Context for AI coding assistants working in this repository.
 
 Customs classification assistant: given a product description, it suggests the US tariff code (HTS) and cites the CBP customs rulings that support it. Built with RAG on Postgres + pgvector and LangChain, with evaluation and observability (Langfuse) as first-class parts of the system.
 
-- **Purpose:** portfolio and learning project. The learning goals are RAG and how to choose a RAG configuration with measurements, LangChain, observability, and software engineering principles. Explain decisions and trade-offs; the author needs to defend each one in technical interviews.
-- **Audience of the public repo:** hiring managers and technical interviewers for AI Engineer roles abroad. The README is a short front page (live demo first, numbered sections in the format of the author's earlier projects); detail goes to `docs/`, never back into the README.
+- **Purpose:** portfolio and learning project. The learning goals are RAG and how to choose a RAG configuration with measurements, LangChain, observability, and software engineering principles. Explain decisions and trade-offs: every choice states its alternatives and why it won, backed by a measurement where one exists.
+- **README:** a short front page (live demo first, then numbered sections: business problem, results, assumptions, strategy, evaluation, rejected options, design decisions, engineering and security, usage, conclusion, next steps); detail goes to `docs/`, never back into the README.
 - **Scope:** HTS chapter 85, New York rulings from 2025 on (368 kept, 256 in the index). Headline metric: accuracy at 6 digits (the Harmonized System level, shared internationally), also measured at 4 and 8 digits, plus citation accuracy, abstention rate, cost and latency per question.
 - **Out of scope:** legal advice, replacing a customs broker, non-tariff restrictions, country-of-origin surcharges (Section 301), full schedule coverage.
 
